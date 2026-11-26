@@ -251,6 +251,40 @@ async function runTests() {
     assert(newEdgeAC && newEdgeAC.weight === 1, `Expected new edge (a, c) weight === 1, got ${newEdgeAC ? newEdgeAC.weight : 'missing'}`);
     assert(newEdgeBC && newEdgeBC.weight === 1, `Expected new edge (b, c) weight === 1, got ${newEdgeBC ? newEdgeBC.weight : 'missing'}`);
     pass('Dedup merge with extra tag preserves existing concept pair weight and indexes new edges');
+
+    // 11. DELETE /agentmemory/slot/:label returns 404 with success === false for missing slot (AM-06)
+    console.log('\n11. DELETE /agentmemory/slot/:label missing slot');
+    const missingLabel = `nonexistent-slot-${Date.now()}`;
+    const delMissingSlotRes = await req('DELETE', `/slot/${encodeURIComponent(missingLabel)}`);
+    assert.strictEqual(delMissingSlotRes.status, 404, `Expected 404, got ${delMissingSlotRes.status}`);
+    assert.strictEqual(delMissingSlotRes.data && delMissingSlotRes.data.success, false, 'Expected success === false on 404');
+    assert.strictEqual(delMissingSlotRes.data && delMissingSlotRes.data.label, missingLabel, 'Expected label echoed in response');
+    pass('DELETE /agentmemory/slot/:label returns 404 with success === false for missing slot');
+
+    // 12. Export/import round-trip preserves last_referenced_at (AM-06)
+    console.log('\n12. Export/import round-trip preserves last_referenced_at');
+    const preExportRes = await req('GET', '/export');
+    assert.strictEqual(preExportRes.status, 200, `Expected 200 on export, got ${preExportRes.status}`);
+    const snapshot = preExportRes.data;
+    const targetMem = snapshot.memories.find(m => m.id === rememberRes.data.id);
+    assert(targetMem, 'Expected test memory in export snapshot');
+    const expectedRefAt = '2026-11-26T12:34:56.000Z';
+    targetMem.last_referenced_at = expectedRefAt;
+
+    const importRes = await req('POST', '/import', snapshot);
+    assert.strictEqual(importRes.status, 200, `Expected 200 on import, got ${importRes.status}`);
+    assert.strictEqual(importRes.data && importRes.data.success, true, 'Expected success === true on import');
+
+    const postExportRes = await req('GET', '/export');
+    assert.strictEqual(postExportRes.status, 200, `Expected 200 on post-import export, got ${postExportRes.status}`);
+    const reimportedMem = postExportRes.data.memories.find(m => m.id === rememberRes.data.id);
+    assert(reimportedMem, 'Expected test memory in post-import export');
+    assert.strictEqual(
+      reimportedMem.last_referenced_at,
+      expectedRefAt,
+      `Expected last_referenced_at === ${expectedRefAt}, got ${reimportedMem.last_referenced_at}`
+    );
+    pass('Export/import round-trip preserves last_referenced_at');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {

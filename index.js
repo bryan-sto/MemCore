@@ -397,8 +397,8 @@ try {
     db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts     USING fts5(content, concepts, files, content_id UNINDEXED);
       CREATE VIRTUAL TABLE IF NOT EXISTS lessons_fts      USING fts5(content, context, content_id UNINDEXED);
-      CREATE VIRTUAL TABLE IF NOT EXISTS observations_fts USING fts5(content, content_id UNINDEXED);
     `);
+    try { db.exec('DROP TABLE IF EXISTS observations_fts;'); } catch (_) {}
     console.error('[MemCore] FTS5 initialized.');
   } catch (ftsErr) {
     console.error('[MemCore] FTS5 unavailable; falling back to LIKE.', ftsErr.message);
@@ -1344,7 +1344,7 @@ function exportAll() {
     observations:  db.prepare('SELECT * FROM observations ORDER BY timestamp DESC').all(),
     lessons:       db.prepare('SELECT * FROM lessons ORDER BY updated_at DESC').all(),
     slots:         db.prepare('SELECT * FROM slots ORDER BY label ASC').all(),
-    concept_edges: db.prepare('SELECT * FROM concept_edges ORDER BY weight DESC LIMIT 500').all(),
+    concept_edges: db.prepare('SELECT * FROM concept_edges ORDER BY weight DESC').all(),
     command_logs:  db.prepare('SELECT * FROM command_logs ORDER BY timestamp DESC').all()
   };
 }
@@ -1441,11 +1441,10 @@ async function importAll(data) {
     try {
       db.exec('DELETE FROM memories_fts;');
       db.exec('DELETE FROM lessons_fts;');
-      db.exec('DELETE FROM observations_fts;');
     } catch (_) {}
     
     const insertSession = db.prepare('INSERT INTO sessions (id, project, cwd, started_at, ended_at) VALUES (?, ?, ?, ?, ?)');
-    const insertMemory = db.prepare('INSERT INTO memories (id, session_id, content, type, concepts, files, project, timestamp, confidence, embedding, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insertMemory = db.prepare('INSERT INTO memories (id, session_id, content, type, concepts, files, project, timestamp, confidence, embedding, source, last_referenced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const insertObs = db.prepare('INSERT INTO observations (id, session_id, type, content, timestamp) VALUES (?, ?, ?, ?, ?)');
     const insertLesson = db.prepare('INSERT INTO lessons (id, content, context, confidence, project, tags, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
     const insertSlot = db.prepare('INSERT INTO slots (label, content, size_limit, description, pinned, scope, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -1453,10 +1452,8 @@ async function importAll(data) {
     const insertCmd = db.prepare('INSERT INTO command_logs (timestamp, project, command, input_t, output_t, saved_t, pct, exec_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
 
     let insertMemoryFts = null;
-    let insertObsFts = null;
     let insertLessonFts = null;
     try { insertMemoryFts = db.prepare('INSERT INTO memories_fts (content, concepts, files, content_id) VALUES (?, ?, ?, ?)'); } catch (_) {}
-    try { insertObsFts = db.prepare('INSERT INTO observations_fts (content, content_id) VALUES (?, ?)'); } catch (_) {}
     try { insertLessonFts = db.prepare('INSERT INTO lessons_fts (content, context, content_id) VALUES (?, ?, ?)'); } catch (_) {}
 
     if (Array.isArray(data.sessions)) {
@@ -1467,7 +1464,7 @@ async function importAll(data) {
     
     if (Array.isArray(data.memories)) {
       for (const m of data.memories) {
-        insertMemory.run(m.id, m.session_id, m.content, m.type, m.concepts, m.files, m.project, m.timestamp, m.confidence ?? 1.0, m.embedding, m.source ?? 'mcp');
+        insertMemory.run(m.id, m.session_id, m.content, m.type, m.concepts, m.files, m.project, m.timestamp, m.confidence ?? 1.0, m.embedding, m.source ?? 'mcp', m.last_referenced_at ?? null);
         if (insertMemoryFts) {
           try {
             insertMemoryFts.run(m.content, m.concepts || '', m.files || '', m.id);
@@ -1479,11 +1476,6 @@ async function importAll(data) {
     if (Array.isArray(data.observations)) {
       for (const o of data.observations) {
         insertObs.run(o.id, o.session_id, o.type, o.content, o.timestamp);
-        if (insertObsFts) {
-          try {
-            insertObsFts.run(o.content, String(o.id));
-          } catch (_) {}
-        }
       }
     }
 
@@ -1620,19 +1612,12 @@ function consolidateDatabase() {
       }
     } catch (_) {}
 
-    // 5. Prune observations ledger: cap at 2000 entries (mirror to observations_fts)
+    // 5. Prune observations ledger: cap at 2000 entries
     try {
       const obsCount = db.prepare('SELECT count(*) as c FROM observations').get();
       if (obsCount && obsCount.c > 2000) {
         const excess = obsCount.c - 2000;
-        const oldObs = db.prepare('SELECT id FROM observations ORDER BY timestamp ASC LIMIT ?').all(excess);
         db.prepare('DELETE FROM observations WHERE id IN (SELECT id FROM observations ORDER BY timestamp ASC LIMIT ?)').run(excess);
-        try {
-          const deleteObsFts = db.prepare('DELETE FROM observations_fts WHERE content_id = ?');
-          for (const o of oldObs) {
-            deleteObsFts.run(String(o.id));
-          }
-        } catch (_) {}
       }
     } catch (_) {}
 
@@ -1948,7 +1933,7 @@ async function routeHttpRequest(url, method, body, sendJson) {
   // PUT or PATCH /agentmemory/memories/:id (In-place update)
   const memMatch = pathName.match(/^\/agentmemory\/memories\/([^/]+)$/);
   if (memMatch && (method === 'PUT' || method === 'PATCH')) {
-    const id = memMatch[1];
+    const id = decodeURIComponent(memMatch[1]);
     const existing = db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
     if (!existing) {
       sendJson(404, { error: `Memory not found: ${id}` });
@@ -1989,8 +1974,9 @@ async function routeHttpRequest(url, method, body, sendJson) {
 
   // DELETE /agentmemory/memories/:id
   if (memMatch && method === 'DELETE') {
-    const deleted = deleteMemory(memMatch[1]);
-    sendJson(deleted ? 200 : 404, { success: deleted, id: memMatch[1] });
+    const id = decodeURIComponent(memMatch[1]);
+    const deleted = deleteMemory(id);
+    sendJson(deleted ? 200 : 404, { success: deleted, id });
     return;
   }
 
@@ -2178,8 +2164,8 @@ async function routeHttpRequest(url, method, body, sendJson) {
   // DELETE /agentmemory/slot/:label
   if (slotMatch && method === 'DELETE') {
     const label = decodeURIComponent(slotMatch[1]);
-    sendJson(deleteSlot(label) ? 200 : 404,
-      { success: true, label });
+    const deleted = deleteSlot(label);
+    sendJson(deleted ? 200 : 404, { success: deleted, label });
     return;
   }
 
