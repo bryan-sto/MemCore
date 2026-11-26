@@ -629,20 +629,24 @@ function expandQueryConcepts(tokens, project = '', limit = 6) {
   const expanded = new Set(tokens.map(t => t.toLowerCase()));
 
   try {
+    const stmt = normProject
+      ? db.prepare(`
+          SELECT concept_b AS c, weight FROM concept_edges WHERE concept_a = ? AND project = ?
+          UNION ALL
+          SELECT concept_a AS c, weight FROM concept_edges WHERE concept_b = ? AND project = ?
+          ORDER BY weight DESC LIMIT ?
+        `)
+      : db.prepare(`
+          SELECT concept_b AS c, weight FROM concept_edges WHERE concept_a = ?
+          UNION ALL
+          SELECT concept_a AS c, weight FROM concept_edges WHERE concept_b = ?
+          ORDER BY weight DESC LIMIT ?
+        `);
     for (const t of tokens) {
+      const lc = t.toLowerCase();
       const rows = normProject
-        ? db.prepare(`
-            SELECT concept_b AS c, weight FROM concept_edges WHERE concept_a = ? AND project = ?
-            UNION ALL
-            SELECT concept_a AS c, weight FROM concept_edges WHERE concept_b = ? AND project = ?
-            ORDER BY weight DESC LIMIT ?
-          `).all(t.toLowerCase(), normProject, t.toLowerCase(), normProject, limit)
-        : db.prepare(`
-            SELECT concept_b AS c, weight FROM concept_edges WHERE concept_a = ?
-            UNION ALL
-            SELECT concept_a AS c, weight FROM concept_edges WHERE concept_b = ?
-            ORDER BY weight DESC LIMIT ?
-          `).all(t.toLowerCase(), t.toLowerCase(), limit);
+        ? stmt.all(lc, normProject, lc, normProject, limit)
+        : stmt.all(lc, lc, limit);
       rows.forEach(r => expanded.add(r.c));
     }
   } catch (_) {}
@@ -961,10 +965,11 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
   // Reinforce confidence only if reinforce === true and memory had meaningful relevance
   if (reinforce) {
     const refTs = new Date().toISOString();
+    const reinforceStmt = db.prepare('UPDATE memories SET confidence = MIN(1.0, confidence + 0.1), last_referenced_at = ? WHERE id = ?');
     for (const r of ranked) {
       if ((r._bm25 && r._bm25 > 0) || (r._cosine && r._cosine >= 0.35)) {
         try {
-          db.prepare('UPDATE memories SET confidence = MIN(1.0, confidence + 0.1), last_referenced_at = ? WHERE id = ?').run(refTs, r.id);
+          reinforceStmt.run(refTs, r.id);
           r.confidence = Math.min(1.0, (r.confidence ?? 1.0) + 0.1);
           r.last_referenced_at = refTs;
         } catch (_) {}
@@ -1447,6 +1452,13 @@ async function importAll(data) {
     const insertEdge = db.prepare('INSERT INTO concept_edges (concept_a, concept_b, weight, project) VALUES (?, ?, ?, ?)');
     const insertCmd = db.prepare('INSERT INTO command_logs (timestamp, project, command, input_t, output_t, saved_t, pct, exec_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
 
+    let insertMemoryFts = null;
+    let insertObsFts = null;
+    let insertLessonFts = null;
+    try { insertMemoryFts = db.prepare('INSERT INTO memories_fts (content, concepts, files, content_id) VALUES (?, ?, ?, ?)'); } catch (_) {}
+    try { insertObsFts = db.prepare('INSERT INTO observations_fts (content, content_id) VALUES (?, ?)'); } catch (_) {}
+    try { insertLessonFts = db.prepare('INSERT INTO lessons_fts (content, context, content_id) VALUES (?, ?, ?)'); } catch (_) {}
+
     if (Array.isArray(data.sessions)) {
       for (const s of data.sessions) {
         insertSession.run(s.id, s.project, s.cwd, s.started_at, s.ended_at);
@@ -1456,30 +1468,33 @@ async function importAll(data) {
     if (Array.isArray(data.memories)) {
       for (const m of data.memories) {
         insertMemory.run(m.id, m.session_id, m.content, m.type, m.concepts, m.files, m.project, m.timestamp, m.confidence ?? 1.0, m.embedding, m.source ?? 'mcp');
-        try {
-          db.prepare('INSERT INTO memories_fts (content, concepts, files, content_id) VALUES (?, ?, ?, ?)')
-            .run(m.content, m.concepts || '', m.files || '', m.id);
-        } catch (_) {}
+        if (insertMemoryFts) {
+          try {
+            insertMemoryFts.run(m.content, m.concepts || '', m.files || '', m.id);
+          } catch (_) {}
+        }
       }
     }
 
     if (Array.isArray(data.observations)) {
       for (const o of data.observations) {
         insertObs.run(o.id, o.session_id, o.type, o.content, o.timestamp);
-        try {
-          db.prepare('INSERT INTO observations_fts (content, content_id) VALUES (?, ?)')
-            .run(o.content, String(o.id));
-        } catch (_) {}
+        if (insertObsFts) {
+          try {
+            insertObsFts.run(o.content, String(o.id));
+          } catch (_) {}
+        }
       }
     }
 
     if (Array.isArray(data.lessons)) {
       for (const l of data.lessons) {
         insertLesson.run(l.id, l.content, l.context, l.confidence ?? 1.0, l.project, l.tags, l.updated_at);
-        try {
-          db.prepare('INSERT INTO lessons_fts (content, context, content_id) VALUES (?, ?, ?)')
-            .run(l.content, l.context || '', String(l.id));
-        } catch (_) {}
+        if (insertLessonFts) {
+          try {
+            insertLessonFts.run(l.content, l.context || '', String(l.id));
+          } catch (_) {}
+        }
       }
     }
 
@@ -1528,6 +1543,10 @@ function consolidateDatabase() {
   try {
     // 1. Decay memories
     const memories = db.prepare('SELECT id, type, confidence FROM memories').all();
+    const deleteMemory = db.prepare('DELETE FROM memories WHERE id = ?');
+    let deleteMemoryFts = null;
+    try { deleteMemoryFts = db.prepare('DELETE FROM memories_fts WHERE content_id = ?'); } catch (_) {}
+    const updateMemoryConf = db.prepare('UPDATE memories SET confidence = ? WHERE id = ?');
     let memoriesDecayed = 0;
     let memoriesPruned = 0;
 
@@ -1550,17 +1569,23 @@ function consolidateDatabase() {
 
       if (newConf < 0.20 && !isDurable) {
         // Prune memory
-        db.prepare('DELETE FROM memories WHERE id = ?').run(m.id);
-        try { db.prepare('DELETE FROM memories_fts WHERE content_id = ?').run(m.id); } catch (_) {}
+        deleteMemory.run(m.id);
+        if (deleteMemoryFts) {
+          try { deleteMemoryFts.run(m.id); } catch (_) {}
+        }
         memoriesPruned++;
       } else {
-        db.prepare('UPDATE memories SET confidence = ? WHERE id = ?').run(newConf, m.id);
+        updateMemoryConf.run(newConf, m.id);
         memoriesDecayed++;
       }
     }
 
     // 2. Decay lessons
     const lessons = db.prepare('SELECT id, confidence FROM lessons').all();
+    const deleteLesson = db.prepare('DELETE FROM lessons WHERE id = ?');
+    let deleteLessonFts = null;
+    try { deleteLessonFts = db.prepare('DELETE FROM lessons_fts WHERE content_id = ?'); } catch (_) {}
+    const updateLessonConf = db.prepare('UPDATE lessons SET confidence = ? WHERE id = ?');
     let lessonsDecayed = 0;
     let lessonsPruned = 0;
 
@@ -1570,11 +1595,13 @@ function consolidateDatabase() {
       const newConf = Math.max(lessonFloor, Number((currentConf * 0.90).toFixed(4))); // lessons decay at 10% rate
 
       if (newConf < 0.30 && currentConf < 2.0) {
-        db.prepare('DELETE FROM lessons WHERE id = ?').run(l.id);
-        try { db.prepare('DELETE FROM lessons_fts WHERE content_id = ?').run(String(l.id)); } catch (_) {}
+        deleteLesson.run(l.id);
+        if (deleteLessonFts) {
+          try { deleteLessonFts.run(String(l.id)); } catch (_) {}
+        }
         lessonsPruned++;
       } else {
-        db.prepare('UPDATE lessons SET confidence = ? WHERE id = ?').run(newConf, l.id);
+        updateLessonConf.run(newConf, l.id);
         lessonsDecayed++;
       }
     }
@@ -1632,10 +1659,11 @@ function consolidateDatabase() {
       console.error('[CONSOLIDATE EDGES ERROR]', err.message);
     }
 
-    // 7. Compact database
+    db.exec('COMMIT;');
+
+    // 7. Compact database (must run outside active transaction)
     db.exec('PRAGMA incremental_vacuum(100);');
 
-    db.exec('COMMIT;');
     console.error(`[DB CONSOLIDATE] Done. Memories decayed: ${memoriesDecayed}, pruned: ${memoriesPruned}. Lessons decayed: ${lessonsDecayed}, pruned: ${lessonsPruned}. CCR pruned: ${ccrPruned}. Edges pruned: ${edgesPruned}.`);
 
     return {
