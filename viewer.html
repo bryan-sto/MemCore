@@ -1752,7 +1752,7 @@
     }
     return items.map(m => {
       // Check if vector is stored (string elements)
-      const hasVector = m.embedding && m.embedding !== 'null';
+      const hasVector = Boolean(m.has_embedding) || (m.embedding && m.embedding !== 'null');
       const scoreRow = m.score !== undefined 
         ? `<div class="score-badge-group">
              <span class="score-badge" title="Combined retrieval score">score: ${(m.score ?? 0).toFixed(3)}</span>

@@ -762,6 +762,7 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
           timestamp: ts,
           confidence: Math.min(1.0, (cand.confidence ?? 1.0) + 0.1),
           source: normSource,
+          has_embedding: Boolean(cand.has_embedding ?? embedding),
           merged: true
         };
       }
@@ -794,7 +795,7 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
   // Index concept relationships for graph expansion
   indexConceptEdges(normConcepts, normProject);
 
-  return { id, session_id: sid, content, type, concepts: normConcepts, files: normFiles, project: normProject, timestamp: ts, confidence: 1.0, embedding, source: normSource };
+  return { id, session_id: sid, content, type, concepts: normConcepts, files: normFiles, project: normProject, timestamp: ts, confidence: 1.0, has_embedding: Boolean(embedding), source: normSource };
 }
 
 /** Delete a memory by ID. */
@@ -951,21 +952,27 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
     }
   }
 
+  // Strip raw embedding vectors from returned objects to save tokens
+  const sanitized = ranked.map(doc => {
+    const { embedding: _emb, ...rest } = doc;
+    return { ...rest, has_embedding: Boolean(doc.embedding) };
+  });
+
   // Token-budget trim (approximate: chars / 4 ≈ tokens)
   if (tokenBudget > 0) {
     let charCount = 0;
     const trimmed = [];
-    for (const r of ranked) {
+    for (const r of sanitized) {
       charCount += (r.content || '').length;
       if (charCount > tokenBudget * 4) break;
       trimmed.push(r);
     }
-    console.error(`[DB READ] searchMemories Fused ranked ${ranked.length}, budget-trimmed to ${trimmed.length}`);
+    console.error(`[DB READ] searchMemories Fused ranked ${sanitized.length}, budget-trimmed to ${trimmed.length}`);
     return trimmed;
   }
 
-  console.error(`[DB READ] searchMemories Fused ranked ${ranked.length} results`);
-  return ranked;
+  console.error(`[DB READ] searchMemories Fused ranked ${sanitized.length} results`);
+  return sanitized;
 }
 
 /** Save or reinforce a lesson (UPSERT by content uniqueness). */
@@ -1882,9 +1889,10 @@ async function routeHttpRequest(url, method, body, sendJson) {
   // GET /agentmemory/memories
   if (pathName === '/agentmemory/memories' && method === 'GET') {
     const lim  = parseInt(parsedUrl.searchParams.get('limit') || '100', 10);
+    const cols = 'id, session_id, content, type, concepts, files, project, timestamp, confidence, source, last_referenced_at, (embedding IS NOT NULL) AS has_embedding';
     const list = projectParam
-      ? db.prepare('SELECT * FROM memories WHERE project = ? ORDER BY timestamp DESC LIMIT ?').all(projectParam, lim)
-      : db.prepare('SELECT * FROM memories ORDER BY timestamp DESC LIMIT ?').all(lim);
+      ? db.prepare(`SELECT ${cols} FROM memories WHERE project = ? ORDER BY timestamp DESC LIMIT ?`).all(projectParam, lim)
+      : db.prepare(`SELECT ${cols} FROM memories ORDER BY timestamp DESC LIMIT ?`).all(lim);
     sendJson(200, list);
     return;
   }
