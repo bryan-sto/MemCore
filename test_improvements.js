@@ -10,7 +10,10 @@
 const assert = require('assert');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
+const os = require('os');
 const path = require('path');
+const { spawn } = require('child_process');
 const { encodeEmbedding, decodeEmbedding, cosineSimilarity } = require('./index.js');
 
 const PORT = parseInt(process.env.MEMCORE_PORT || '3111', 10);
@@ -460,6 +463,16 @@ async function runTests() {
     assert(foundSemTarget, 'Expected semantic target memory to be recalled despite 14 lexical "telemetry" matches');
     assert(foundSemTarget._cosine >= 0.25, `Expected _cosine >= 0.25, got ${foundSemTarget._cosine}`);
     pass('Semantic recall surfaces conceptually matching memory despite 12+ lexical keyword distractors');
+
+    // 17. Multi-instance --daemon survival + relay mode over stdio without DB lock (AM-09)
+    console.log('\n17. Multi-instance --daemon survival and MCP relay mode (AM-09)');
+    await runAm09RelayTests();
+    pass('Multi-instance --daemon survival and MCP relay mode handle initialize, tools/list, and tools/call without DB lock');
+
+    // 18. EADDRINUSE transition closes DB and retries ECONNRESET after 250ms (AM-09)
+    console.log('\n18. EADDRINUSE transition and ECONNRESET relay retry (AM-09)');
+    await runAm09EaddrinuseRetryTest();
+    pass('EADDRINUSE transitions cleanly into relay mode, releases DB handle, and retries once after ECONNRESET');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
@@ -480,6 +493,309 @@ async function runTests() {
   console.log(`Results: Passed: ${passed}, Failed: ${failed}`);
   console.log('=============================================');
   process.exit(failed > 0 ? 1 : 0);
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, HOST, () => {
+      const addr = srv.address();
+      const freePort = addr && typeof addr === 'object' ? addr.port : 0;
+      srv.close(() => resolve(freePort));
+    });
+  });
+}
+
+function rawHttpReq(targetPort, method, reqPath, body = null, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    const data = body === null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
+    const request = http.request({
+      hostname: HOST,
+      port: targetPort,
+      path: reqPath,
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(data !== null ? { 'Content-Length': Buffer.byteLength(data) } : {})
+      }
+    }, (res) => {
+      let resBody = '';
+      res.on('data', chunk => { resBody += chunk; });
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, data: resBody ? JSON.parse(resBody) : null });
+        } catch (_) {
+          resolve({ status: res.statusCode, data: resBody });
+        }
+      });
+    });
+    request.on('error', reject);
+    request.setTimeout(timeoutMs, () => { request.destroy(); reject(new Error('HTTP timeout')); });
+    if (data !== null) request.write(data);
+    request.end();
+  });
+}
+
+async function waitForLivez(targetPort, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await rawHttpReq(targetPort, 'GET', '/agentmemory/livez', null, 2000);
+      if (res.status === 200) return res;
+    } catch (_) {}
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(`Timed out waiting for livez on port ${targetPort}`);
+}
+
+function sendMcpRequests(child, requests, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const expectedIds = new Set(requests.filter(r => r.id !== undefined).map(r => r.id));
+    const responses = new Map();
+    let stdoutBuf = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Timed out waiting for MCP responses. Received ${responses.size}/${expectedIds.size}`));
+    }, timeoutMs);
+
+    const onData = (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      let nlIdx;
+      while ((nlIdx = stdoutBuf.indexOf('\n')) !== -1) {
+        const line = stdoutBuf.slice(0, nlIdx).trim();
+        stdoutBuf = stdoutBuf.slice(nlIdx + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg && msg.id !== undefined && expectedIds.has(msg.id)) {
+            responses.set(msg.id, msg);
+            if (responses.size === expectedIds.size && !settled) {
+              settled = true;
+              cleanup();
+              resolve(responses);
+            }
+          }
+        } catch (_) {}
+      }
+    };
+
+    const onExit = (code) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Child exited prematurely with code ${code} before all MCP responses arrived`));
+    };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stdout.off('data', onData);
+      child.off('exit', onExit);
+    };
+
+    child.stdout.on('data', onData);
+    child.on('exit', onExit);
+
+    for (const reqObj of requests) {
+      child.stdin.write(JSON.stringify(reqObj) + '\n');
+    }
+  });
+}
+
+function waitForExit(child, timeoutMs = 5000) {
+  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch (_) {}
+      resolve(child.exitCode);
+    }, timeoutMs);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+}
+
+async function runAm09RelayTests() {
+  const relayPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'memcore-am09-relay-'));
+  const indexPath = path.join(__dirname, 'index.js');
+  const childEnv = { ...process.env, MEMCORE_PORT: String(relayPort), MEMCORE_DIR: tmpDir };
+
+  let primary = null;
+  let secondary = null;
+  let secondaryStderr = '';
+
+  try {
+    primary = spawn(process.execPath, [indexPath, '--daemon'], {
+      cwd: tmpDir,
+      env: childEnv,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    primary.stderr.on('data', () => {});
+    primary.stdout.on('data', () => {});
+
+    await waitForLivez(relayPort);
+
+    // Closing stdin on --daemon must NOT shut down the REST server
+    primary.stdin.end();
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.strictEqual(primary.exitCode, null, 'Expected --daemon primary to stay alive after stdin closes');
+    const liveAfterStdinClose = await rawHttpReq(relayPort, 'GET', '/agentmemory/livez');
+    assert.strictEqual(liveAfterStdinClose.status, 200, 'Expected livez 200 after stdin closed in --daemon mode');
+
+    // Start second instance on same MEMCORE_PORT and MEMCORE_DIR
+    secondary = spawn(process.execPath, [indexPath], {
+      cwd: tmpDir,
+      env: childEnv,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    secondary.stderr.on('data', (d) => { secondaryStderr += d.toString('utf8'); });
+
+    const mcpResponses = await sendMcpRequests(secondary, [
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'am09-test', version: '1.0' } }
+      },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_diagnose', arguments: {} } }
+    ]);
+
+    const initRes = mcpResponses.get(1);
+    assert(initRes && initRes.result && initRes.result.serverInfo, 'Expected initialize result');
+    assert.strictEqual(initRes.result.serverInfo.name, 'memcore', 'Expected serverInfo.name === memcore');
+
+    const listRes = mcpResponses.get(2);
+    assert(listRes && listRes.result && Array.isArray(listRes.result.tools), 'Expected tools array from tools/list');
+    assert(listRes.result.tools.some(t => t.name === 'memory_diagnose'), 'Expected memory_diagnose in tools/list');
+
+    const diagRes = mcpResponses.get(3);
+    assert(diagRes && diagRes.result && !diagRes.result.isError, 'Expected memory_diagnose tools/call to succeed');
+    const diagPayload = JSON.parse(diagRes.result.content[0].text);
+    assert.strictEqual(diagPayload.status, 'healthy', `Expected healthy status, got ${diagPayload.status}`);
+
+    // Verify secondary relay instance does not hold a DB write lock
+    const writeRes = await rawHttpReq(relayPort, 'POST', '/agentmemory/remember', {
+      content: `AM-09 lock check ${Date.now()}`,
+      type: 'observation',
+      concepts: 'am09,relay',
+      project: 'am09-test'
+    });
+    assert.strictEqual(writeRes.status, 201, `Expected primary DB write to succeed while relay is active, got ${writeRes.status}`);
+
+    secondary.stdin.end();
+    const secExit = await waitForExit(secondary);
+    assert.strictEqual(secExit, 0, `Expected secondary relay to exit 0 on stdin close, got ${secExit}`);
+    assert(secondaryStderr.toLowerCase().includes('relay mode'), `Expected relay mode log in secondary stderr, got: ${secondaryStderr}`);
+  } finally {
+    if (secondary && secondary.exitCode === null) {
+      try { secondary.kill('SIGTERM'); } catch (_) {}
+      await waitForExit(secondary, 2000);
+    }
+    if (primary && primary.exitCode === null) {
+      try { primary.kill('SIGTERM'); } catch (_) {}
+      await waitForExit(primary, 3000);
+    }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
+async function runAm09EaddrinuseRetryTest() {
+  const racePort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'memcore-am09-race-'));
+  const indexPath = path.join(__dirname, 'index.js');
+  let toolsListAttempts = 0;
+
+  const mockServer = http.createServer((req, res) => {
+    // Return 503 on /livez so checkServerAlive() returns false and startFullServer() hits EADDRINUSE
+    if (req.url === '/agentmemory/livez') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'starting' }));
+      return;
+    }
+    if (req.url === '/agentmemory/tools-list') {
+      toolsListAttempts++;
+      if (toolsListAttempts === 1) {
+        req.socket.destroy();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([
+        { name: 'memory_diagnose', description: 'diag', inputSchema: { type: 'object', properties: {} } }
+      ]));
+      return;
+    }
+    if (req.url === '/agentmemory/mcp-call') {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'healthy', via: 'eaddrinuse-retry' }));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve, reject) => {
+    mockServer.on('error', reject);
+    mockServer.listen(racePort, HOST, resolve);
+  });
+
+  let child = null;
+  let childStderr = '';
+  try {
+    child = spawn(process.execPath, [indexPath], {
+      cwd: tmpDir,
+      env: { ...process.env, MEMCORE_PORT: String(racePort), MEMCORE_DIR: tmpDir },
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    child.stderr.on('data', (d) => { childStderr += d.toString('utf8'); });
+
+    const mcpResponses = await sendMcpRequests(child, [
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'am09-race', version: '1.0' } }
+      },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_diagnose', arguments: {} } }
+    ]);
+
+    const listRes = mcpResponses.get(2);
+    assert(listRes && listRes.result && Array.isArray(listRes.result.tools), 'Expected tools array after ECONNRESET retry');
+    assert.strictEqual(listRes.result.tools.length, 1, 'Expected 1 tool from mock server after retry');
+    assert.strictEqual(toolsListAttempts, 2, `Expected 2 tools-list attempts (1 retry), got ${toolsListAttempts}`);
+
+    const callRes = mcpResponses.get(3);
+    assert(callRes && callRes.result && !callRes.result.isError, 'Expected tools/call to succeed after EADDRINUSE transition');
+    const callPayload = JSON.parse(callRes.result.content[0].text);
+    assert.strictEqual(callPayload.via, 'eaddrinuse-retry', 'Expected response from mock server after EADDRINUSE transition');
+
+    child.stdin.end();
+    const exitCode = await waitForExit(child);
+    assert.strictEqual(exitCode, 0, `Expected exit 0, got ${exitCode}`);
+    assert(childStderr.includes('transitioning to relay mode'), `Expected EADDRINUSE relay transition log, got: ${childStderr}`);
+  } finally {
+    if (child && child.exitCode === null) {
+      try { child.kill('SIGTERM'); } catch (_) {}
+      await waitForExit(child, 2000);
+    }
+    await new Promise(resolve => {
+      if (typeof mockServer.closeAllConnections === 'function') mockServer.closeAllConnections();
+      mockServer.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 runTests().catch(err => {

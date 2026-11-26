@@ -28,6 +28,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const PORT        = parseInt(process.env.MEMCORE_PORT || '3111', 10);
 const HOST        = process.env.MEMCORE_HOST || '127.0.0.1';
+const IS_DAEMON   = process.argv.includes('--daemon');
 function resolveMemcoreDir() {
   if (process.env.MEMCORE_DIR) return process.env.MEMCORE_DIR;
   if (fs.existsSync('D:\\Personal Project\\am\\db.sqlite')) return 'D:\\Personal Project\\am';
@@ -104,13 +105,60 @@ function checkServerAlive() {
   });
 }
 
+let relayReadlineAttached = false;
+
+function isRetryableRelayError(err) {
+  if (!err) return false;
+  if (err.code === 'ECONNREFUSED' || err.code === 'ECONNRESET') return true;
+  if (Array.isArray(err.errors)) {
+    return err.errors.some(e => e && (e.code === 'ECONNREFUSED' || e.code === 'ECONNRESET'));
+  }
+  return false;
+}
+
+async function relayHttpRequest(options, payload, timeoutMs) {
+  const sendOnce = () => new Promise((resolve, reject) => {
+    let statusCode = 200;
+    const r = http.request(options, (res) => {
+      statusCode = res.statusCode || 200;
+      let d = '';
+      res.on('data', c => d += c);
+      res.on('end', () => resolve({ statusCode, body: d }));
+      res.on('error', reject);
+    });
+    r.on('error', reject);
+    r.setTimeout(timeoutMs, () => { r.destroy(); reject(new Error('timeout')); });
+    if (payload !== null && payload !== undefined) r.write(payload);
+    r.end();
+  });
+
+  try {
+    return await sendOnce();
+  } catch (err) {
+    if (isRetryableRelayError(err)) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return await sendOnce();
+    }
+    throw err;
+  }
+}
+
 async function runMcpRelayMode() {
   // Connect this stdio MCP instance to the live REST server via HTTP.
-  // All tool calls are proxied through /agentmemory/mcp-relay.
-  console.error(`[MemCore] Port ${PORT} already active — relay mode.`);
+  // All tool calls are proxied through /agentmemory/mcp-call and /agentmemory/tools-list.
+  if (relayReadlineAttached) return;
+  relayReadlineAttached = true;
 
-  const readline2 = require('readline');
-  const rl2 = readline2.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  console.error(`[MemCore] Port ${PORT} already active - relay mode.`);
+
+  const rl2 = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  let inFlightCount = 0;
+  let stdinClosed = false;
+  const maybeExitOnClose = () => {
+    if (stdinClosed && inFlightCount === 0) {
+      process.exit(0);
+    }
+  };
 
   rl2.on('line', async (line) => {
     const trimmed = line.trim();
@@ -120,105 +168,100 @@ async function runMcpRelayMode() {
       req2 = JSON.parse(trimmed);
     } catch (_) { return; }
 
-    const { method, id, params } = req2;
+    inFlightCount++;
+    try {
+      const { method, id, params } = req2;
 
-    // Respond to lifecycle messages locally without a round-trip
-    if (method === 'initialize') {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: '2.0', id,
-        result: {
-          protocolVersion: '2024-11-05',
-          capabilities: { tools: {} },
-          serverInfo: { name: 'memcore', version: VERSION },
-        },
-      }) + '\n');
-      return;
-    }
-    if (method === 'ping') {
-      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: {} }) + '\n');
-      return;
-    }
-    if (method === 'notifications/initialized' || method === 'notifications/cancelled') return;
-
-    // tools/list: proxy to REST endpoint added in new server code
-    if (method === 'tools/list') {
-      try {
-        const body = await new Promise((resolve, reject) => {
-          const r = http.request(
-            { hostname: '127.0.0.1', port: PORT, path: '/agentmemory/tools-list', method: 'GET' },
-            (res) => { let d = ''; res.on('data', c => d += c); res.on('end', () => resolve(d)); }
-          );
-          r.on('error', reject);
-          r.setTimeout(3000, () => { r.destroy(); reject(new Error('timeout')); });
-          r.end();
-        });
-        const parsed = JSON.parse(body);
-        // Validate: must be an array. If the primary server is old code it returns {"error":"..."}
-        const tools = Array.isArray(parsed) ? parsed : [];
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { tools } }) + '\n');
-      } catch (e) {
-        // Return empty tools list rather than error — CLI can still work, tools just won't show
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { tools: [] } }) + '\n');
+      // Respond to lifecycle messages locally without a round-trip
+      if (method === 'initialize') {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0', id,
+          result: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'memcore', version: VERSION },
+          },
+        }) + '\n');
+        return;
       }
-      return;
-    }
+      if (method === 'ping') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: {} }) + '\n');
+        return;
+      }
+      if (method === 'notifications/initialized' || method === 'notifications/cancelled') return;
 
-    // tools/call: proxy to REST
-    if (method === 'tools/call') {
-      const { name, arguments: args } = params || {};
-      const payload = JSON.stringify({ name, arguments: args || {} });
-      try {
-        let statusCode = 200;
-        const body = await new Promise((resolve, reject) => {
-          const r = http.request(
+      // tools/list: proxy to REST endpoint added in new server code
+      if (method === 'tools/list') {
+        try {
+          const { body } = await relayHttpRequest(
+            { hostname: '127.0.0.1', port: PORT, path: '/agentmemory/tools-list', method: 'GET' },
+            null,
+            3000
+          );
+          const parsed = JSON.parse(body);
+          // Validate: must be an array. If the primary server is old code it returns {"error":"..."}
+          const tools = Array.isArray(parsed) ? parsed : [];
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { tools } }) + '\n');
+        } catch (e) {
+          // Return empty tools list rather than error - CLI can still work, tools just won't show
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { tools: [] } }) + '\n');
+        }
+        return;
+      }
+
+      // tools/call: proxy to REST
+      if (method === 'tools/call') {
+        const { name, arguments: args } = params || {};
+        const payload = JSON.stringify({ name, arguments: args || {} });
+        try {
+          const { statusCode, body } = await relayHttpRequest(
             {
               hostname: '127.0.0.1', port: PORT,
               path: '/agentmemory/mcp-call',
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
             },
-            (res) => {
-              statusCode = res.statusCode || 200;
-              let d = ''; res.on('data', c => d += c); res.on('end', () => resolve(d));
-            }
+            payload,
+            15000
           );
-          r.on('error', reject);
-          r.setTimeout(15000, () => { r.destroy(); reject(new Error('timeout')); });
-          r.write(payload); r.end();
-        });
-        const result = JSON.parse(body);
-        const isErr = statusCode >= 400 || (result && Boolean(result.error));
+          const result = JSON.parse(body);
+          const isErr = statusCode >= 400 || (result && Boolean(result.error));
+          process.stdout.write(JSON.stringify({
+            jsonrpc: '2.0', id,
+            result: {
+              content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }],
+              isError: isErr
+            }
+          }) + '\n');
+        } catch (e) {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true } }) + '\n');
+        }
+        return;
+      }
+
+      // Fallback for any method not explicitly handled above (e.g. resources/list,
+      // prompts/list - common capability-discovery calls many MCP clients send
+      // right after `initialize`). Previously these were silently dropped with no
+      // response at all, which left the client's request hanging forever if it
+      // waited on a reply before considering the connection ready - a likely
+      // contributor to "stuck on initializing" independent of the DB-lock issue.
+      // Requests (have an `id`) get an empty-result response; notifications
+      // (no `id`) are correctly left unanswered per JSON-RPC convention.
+      if (id !== undefined && id !== null) {
         process.stdout.write(JSON.stringify({
           jsonrpc: '2.0', id,
-          result: {
-            content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }],
-            isError: isErr
-          }
+          result: {},
         }) + '\n');
-      } catch (e) {
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true } }) + '\n');
       }
-      return;
-    }
-
-    // Fallback for any method not explicitly handled above (e.g. resources/list,
-    // prompts/list — common capability-discovery calls many MCP clients send
-    // right after `initialize`). Previously these were silently dropped with no
-    // response at all, which left the client's request hanging forever if it
-    // waited on a reply before considering the connection ready — a likely
-    // contributor to "stuck on initializing" independent of the DB-lock issue.
-    // Requests (have an `id`) get an empty-result response; notifications
-    // (no `id`) are correctly left unanswered per JSON-RPC convention.
-    if (id !== undefined && id !== null) {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: '2.0', id,
-        result: {},
-      }) + '\n');
+    } finally {
+      inFlightCount--;
+      maybeExitOnClose();
     }
   });
 
   rl2.on('close', () => {
-    process.exit(0);
+    stdinClosed = true;
+    maybeExitOnClose();
   });
 
   // Keep process alive
@@ -629,13 +672,6 @@ async function getEmbedding(text) {
     return null;
   }
 }
-
-// Background pre-load and warm up the embedding model to avoid first-run latency
-getEmbedding('warmup').then(() => {
-  console.error('[MemCore] Local embedding pipeline pre-loaded and warmed up.');
-}).catch((err) => {
-  console.error('[MemCore] Local embedding pre-load failed:', err.message);
-});
 
 /** Extract alphabetic/numeric tokens from a query string. */
 function tokenise(query) {
@@ -2530,6 +2566,14 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, HOST, () => {
   console.error(`[MemCore REST] http://${HOST}:${PORT}`);
   bootstrapRESTSession();
+  attachMcpStdio();
+
+  // Defer embedding model warmup until listen succeeds so EADDRINUSE racers skip ~200 MB Wasm alloc
+  getEmbedding('warmup').then(() => {
+    console.error('[MemCore] Local embedding pipeline pre-loaded and warmed up.');
+  }).catch((err) => {
+    console.error('[MemCore] Local embedding pre-load failed:', err.message);
+  });
 
   // Automate memory decay/consolidation in the background every 6 hours
   setInterval(() => {
@@ -2541,8 +2585,9 @@ server.listen(PORT, HOST, () => {
   }, 6 * 60 * 60 * 1000).unref();
 }).on('error', err => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`[MemCore] Port ${PORT} in use — MCP-only mode.`);
-    bootstrapMCPSession();
+    console.error(`[MemCore] Port ${PORT} in use - transitioning to relay mode.`);
+    try { db.close(); } catch (_) {}
+    runMcpRelayMode();
   } else {
     console.error('[MemCore] HTTP error:', err);
   }
@@ -2953,23 +2998,55 @@ async function handleMcpRequest(req) {
   return null;
 }
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-rl.on('line', async line => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  try {
-    const response = await handleMcpRequest(JSON.parse(trimmed));
-    if (response) process.stdout.write(JSON.stringify(response) + '\n');
-  } catch (err) {
-    console.error('[MCP parse error]', err.message);
-  }
-});
-rl.on('close', () => shutdown('stdin_closed'));
+let mcpReadlineAttached = false;
+
+function attachMcpStdio() {
+  if (mcpReadlineAttached) return;
+  mcpReadlineAttached = true;
+
+  let inFlightMcp = 0;
+  let mcpStdinClosed = false;
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  rl.on('line', async line => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    inFlightMcp++;
+    try {
+      const response = await handleMcpRequest(JSON.parse(trimmed));
+      if (response) process.stdout.write(JSON.stringify(response) + '\n');
+    } catch (err) {
+      console.error('[MCP parse error]', err.message);
+    } finally {
+      inFlightMcp--;
+      if (mcpStdinClosed && inFlightMcp === 0 && !IS_DAEMON) {
+        shutdown('stdin_closed');
+      }
+    }
+  });
+  rl.on('close', () => {
+    mcpStdinClosed = true;
+    if (IS_DAEMON) {
+      console.error('[MemCore] stdin closed in --daemon mode; keeping REST server alive.');
+      return;
+    }
+    if (inFlightMcp === 0) {
+      shutdown('stdin_closed');
+    }
+  });
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT',  () => shutdown('SIGINT'));
+}
 
 // ─── 12. Graceful Shutdown ─────────────────────────────────────────────────────
 
+let isShuttingDown = false;
+
 async function shutdown(signal) {
-  console.error(`[MemCore] ${signal} — auto-summarizing and closing.`);
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.error(`[MemCore] ${signal} - auto-summarizing and closing.`);
   try {
     const sid = resolveSessionId();
     // Auto-summarize the current session before closing
@@ -2978,12 +3055,10 @@ async function shutdown(signal) {
       .run(new Date().toISOString(), sid);
   } catch (_) {}
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch (_) {}
+  try { db.close(); } catch (_) {}
   try { server.close(); } catch (_) {}
   process.exit(0);
 }
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT',  () => shutdown('SIGINT'));
 
 } // end startFullServer()
 
