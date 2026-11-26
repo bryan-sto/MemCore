@@ -642,6 +642,11 @@ function tokenise(query) {
   return (query || '').match(/[a-zA-Z0-9\u00C0-\u017F]+/g) || [];
 }
 
+/** Build an FTS5 OR-joined prefix query with safely quoted tokens. */
+function buildFtsQuery(rawTokens) {
+  return rawTokens.map(t => '"' + t.replace(/"/g, '""') + '"*').join(' OR ');
+}
+
 /**
  * BM25 re-ranker (pure JS, no external dependencies).
  *
@@ -656,40 +661,58 @@ function tokenise(query) {
 function bm25Rank(candidates, tokens, textField = 'content') {
   if (!candidates.length || !tokens.length) return candidates;
 
-  // Corpus-level stats over the candidate set (approximation for speed)
-  const docTokenCounts = candidates.map(c => tokenise(c[textField] || ''));
-  const avgDocLen = Math.max(1, docTokenCounts.reduce((s, t) => s + t.length, 0) / candidates.length);
+  // Corpus-level stats and per-document token frequency maps in O(N * L)
   const N = candidates.length;
+  let totalLen = 0;
+  const docStats = candidates.map(c => {
+    const docTokens = tokenise(c[textField] || '');
+    totalLen += docTokens.length;
+    const tfMap = new Map();
+    for (const dt of docTokens) {
+      const tl = dt.toLowerCase();
+      tfMap.set(tl, (tfMap.get(tl) || 0) + 1);
+    }
+    return { len: docTokens.length, tfMap };
+  });
+  const avgDocLen = Math.max(1, totalLen / N);
 
-  // Document frequency per query token within the candidate set
-  const df = {};
-  for (const t of tokens) {
-    const tl = t.toLowerCase();
-    df[tl] = candidates.filter(c => (c[textField] || '').toLowerCase().includes(tl)).length;
+  // Document frequency per query token within the candidate set using exact token match
+  const uniqueTokens = [...new Set(tokens.map(t => t.toLowerCase()))];
+  const df = new Map();
+  for (const tl of uniqueTokens) {
+    let count = 0;
+    for (const stat of docStats) {
+      if (stat.tfMap.has(tl)) count++;
+    }
+    df.set(tl, count);
   }
 
   // Score each candidate
+  const k1 = 1.5;
+  const b = 0.75;
   const scored = candidates.map((doc, i) => {
-    const docTokens = docTokenCounts[i];
-    const docLen    = docTokens.length;
+    const { len: docLen, tfMap } = docStats[i];
     let score = 0;
 
     for (const t of tokens) {
-      const tl  = t.toLowerCase();
-      const tf  = docTokens.filter(dt => dt.toLowerCase() === tl).length;
+      const tl = t.toLowerCase();
+      const tf = tfMap.get(tl) || 0;
       if (tf === 0) continue;
-      const idf = Math.log((N - df[tl] + 0.5) / (df[tl] + 0.5) + 1);
-      const k1  = 1.5, b = 0.75;
+      const dfVal = df.get(tl) || 0;
+      const idf = Math.log((N - dfVal + 0.5) / (dfVal + 0.5) + 1);
       score += idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * docLen / avgDocLen));
     }
 
     // Boost score if query tokens appear in concepts, tags, or files field
+    const conceptsLower = (doc.concepts || '').toLowerCase();
+    const tagsLower = (doc.tags || '').toLowerCase();
+    const filesLower = (doc.files || '').toLowerCase();
     for (const t of tokens) {
       const tl = t.toLowerCase();
-      if ((doc.concepts || '').toLowerCase().includes(tl) || (doc.tags || '').toLowerCase().includes(tl)) {
+      if (conceptsLower.includes(tl) || tagsLower.includes(tl)) {
         score += 0.5;
       }
-      if ((doc.files || '').toLowerCase().includes(tl)) {
+      if (filesLower.includes(tl)) {
         score += 0.3;
       }
     }
@@ -948,11 +971,11 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
 
   // FTS5 attempt (use original tokens for FTS wildcard matching)
   try {
-    const ftsQ = rawTokens.map(t => `${t}*`).join(' ');
+    const ftsQ = buildFtsQuery(rawTokens);
     if (ftsQ) {
       results = normProject
-        ? db.prepare(`SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.content_id WHERE memories_fts MATCH ? AND m.project = ? LIMIT ?`).all(ftsQ, normProject, limit * 3)
-        : db.prepare(`SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.content_id WHERE memories_fts MATCH ? LIMIT ?`).all(ftsQ, limit * 3);
+        ? db.prepare(`SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.content_id WHERE memories_fts MATCH ? AND m.project = ? ORDER BY f.rank LIMIT ?`).all(ftsQ, normProject, limit * 3)
+        : db.prepare(`SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.content_id WHERE memories_fts MATCH ? ORDER BY f.rank LIMIT ?`).all(ftsQ, limit * 3);
     }
   } catch (_) {}
 
@@ -1165,11 +1188,11 @@ function searchLessons(query, project = '', minConfidence = 0.0, limit = 5) {
 
   let results = [];
   try {
-    const ftsQ = rawTokens.map(t => `${t}*`).join(' ');
+    const ftsQ = buildFtsQuery(rawTokens);
     if (ftsQ) {
       results = normProject
-        ? db.prepare(`SELECT l.* FROM lessons_fts f JOIN lessons l ON l.id = f.content_id WHERE lessons_fts MATCH ? AND l.project = ? AND l.confidence >= ? ORDER BY l.confidence DESC LIMIT ?`).all(ftsQ, normProject, minConfidence, limit * 3)
-        : db.prepare(`SELECT l.* FROM lessons_fts f JOIN lessons l ON l.id = f.content_id WHERE lessons_fts MATCH ? AND l.confidence >= ? ORDER BY l.confidence DESC LIMIT ?`).all(ftsQ, minConfidence, limit * 3);
+        ? db.prepare(`SELECT l.* FROM lessons_fts f JOIN lessons l ON l.id = CAST(f.content_id AS INTEGER) WHERE lessons_fts MATCH ? AND l.project = ? AND l.confidence >= ? ORDER BY l.confidence DESC LIMIT ?`).all(ftsQ, normProject, minConfidence, limit * 3)
+        : db.prepare(`SELECT l.* FROM lessons_fts f JOIN lessons l ON l.id = CAST(f.content_id AS INTEGER) WHERE lessons_fts MATCH ? AND l.confidence >= ? ORDER BY l.confidence DESC LIMIT ?`).all(ftsQ, minConfidence, limit * 3);
     }
   } catch (_) {}
 

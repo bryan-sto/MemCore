@@ -69,6 +69,7 @@ async function runTests() {
   const testProject = `am01-test-${Date.now()}`;
   const uniqueContent = `AM-01 embedding strip verification token ${Date.now()} ${Math.random().toString(36).slice(2)}`;
   const createdIds = [];
+  const createdLessonIds = [];
 
   try {
     // 1. POST /agentmemory/remember
@@ -353,6 +354,112 @@ async function runTests() {
     assert.strictEqual(matchedSemantic.has_embedding, true, 'Expected has_embedding === true on vector match');
     assert.strictEqual(matchedSemantic.embedding, undefined, 'Expected raw embedding omitted on smart-search result');
     pass('GET /export returns JSON-parseable embeddings and POST /import + smart-search finds them by vector similarity');
+
+    // 15. FTS5 reserved operators and lessons join (AM-08)
+    console.log('\n15. FTS5 reserved operators in smart-search and lessons/search');
+    const ftsOpProject = `am08-fts-${Date.now()}`;
+    const fullMatchMemRes = await req('POST', '/remember', {
+      content: 'Gateway request failed with 404 not found or upstream error near socket timeout',
+      type: 'bug',
+      concepts: 'am08fts,gateway,timeout',
+      project: ftsOpProject
+    });
+    assert.strictEqual(fullMatchMemRes.status, 201, `Expected 201, got ${fullMatchMemRes.status}`);
+    createdIds.push(fullMatchMemRes.data.id);
+
+    const partialMatchMemRes = await req('POST', '/remember', {
+      content: 'Background batch synchronization hit a connection timeout after 5000ms',
+      type: 'bug',
+      concepts: 'am08fts,sync',
+      project: ftsOpProject
+    });
+    assert.strictEqual(partialMatchMemRes.status, 201, `Expected 201, got ${partialMatchMemRes.status}`);
+    createdIds.push(partialMatchMemRes.data.id);
+
+    const ftsQuery = 'not found or error near timeout';
+    const ftsSearchRes = await req('POST', '/smart-search', {
+      query: ftsQuery,
+      project: ftsOpProject,
+      limit: 10
+    });
+    assert.strictEqual(ftsSearchRes.status, 200, `Expected 200 on smart-search, got ${ftsSearchRes.status}`);
+    assert(Array.isArray(ftsSearchRes.data) && ftsSearchRes.data.length >= 2, 'Expected both full and partial FTS5 OR matches');
+    assert.strictEqual(ftsSearchRes.data[0].id, fullMatchMemRes.data.id, 'Expected multi-term match to rank first');
+
+    const lessonSaveRes = await req('POST', '/lessons', {
+      content: `AM-08 lesson ${Date.now()}: always log upstream error near timeout or resource not found`,
+      context: 'http-client',
+      confidence: 1.0,
+      project: ftsOpProject,
+      tags: 'am08fts,timeout'
+    });
+    assert.strictEqual(lessonSaveRes.status, 201, `Expected 201 on lesson save, got ${lessonSaveRes.status}`);
+    createdLessonIds.push(lessonSaveRes.data.id);
+
+    const lessonSearchRes = await req('POST', '/lessons/search', {
+      query: ftsQuery,
+      project: ftsOpProject,
+      limit: 5
+    });
+    assert.strictEqual(lessonSearchRes.status, 200, `Expected 200 on lessons/search, got ${lessonSearchRes.status}`);
+    assert(
+      Array.isArray(lessonSearchRes.data) && lessonSearchRes.data.some(l => l.id === lessonSaveRes.data.id),
+      'Expected saved lesson in lessons/search results with reserved FTS5 operators'
+    );
+    pass('FTS5 reserved operators ("not found or error near timeout") work cleanly in smart-search and lessons/search');
+
+    // 16. Semantic recall not starved when 12+ other memories share a lexical keyword (AM-08)
+    console.log('\n16. Semantic recall not starved by 12+ lexical keyword matches');
+    const semProject = `am08-sem-${Date.now()}`;
+    const distractorTopics = [
+      'telemetry snapshot for kubernetes ingress controller pod restart counts',
+      'telemetry counter for redis eviction rate on session cache cluster',
+      'telemetry gauge for postgres vacuum worker memory consumption',
+      'telemetry histogram for grpc load balancer round trip latency',
+      'telemetry alert for kafka consumer group lag on billing topic',
+      'telemetry trace for oauth token refresh failure in mobile gateway',
+      'telemetry metric for s3 multipart upload retry bandwidth usage',
+      'telemetry report for elasticsearch shard reallocation disk io',
+      'telemetry beacon for browser websocket reconnect backoff intervals',
+      'telemetry sample for gpu inference batch queue depth saturation',
+      'telemetry pulse for cron scheduler mutex lock contention delay',
+      'telemetry audit for terraform state bucket versioning compliance',
+      'telemetry check for dns resolver udp packet drop percentage',
+      'telemetry event for webhook signature verification clock skew'
+    ];
+    const distractorIds = new Set();
+    for (let i = 0; i < distractorTopics.length; i++) {
+      const res = await req('POST', '/remember', {
+        content: distractorTopics[i],
+        type: 'observation',
+        concepts: `am08sem,distractor${i}`,
+        project: semProject
+      });
+      assert.strictEqual(res.status, 201, `Expected 201 for distractor ${i}, got ${res.status}`);
+      createdIds.push(res.data.id);
+      distractorIds.add(res.data.id);
+    }
+    assert.strictEqual(distractorIds.size, 14, 'Expected 14 distinct distractor memories');
+
+    const semTargetRes = await req('POST', '/remember', {
+      content: 'Photosynthesis converts sunlight into chemical energy inside plant chloroplasts',
+      type: 'arch',
+      concepts: 'am08botany,am08chloroplast',
+      project: semProject
+    });
+    assert.strictEqual(semTargetRes.status, 201, `Expected 201 for semantic target, got ${semTargetRes.status}`);
+    createdIds.push(semTargetRes.data.id);
+
+    const semSearchRes = await req('POST', '/smart-search', {
+      query: 'telemetry how green leaves transform solar rays into sugar fuel',
+      project: semProject,
+      limit: 5
+    });
+    assert.strictEqual(semSearchRes.status, 200, `Expected 200 on semantic search, got ${semSearchRes.status}`);
+    const foundSemTarget = semSearchRes.data.find(m => m.id === semTargetRes.data.id);
+    assert(foundSemTarget, 'Expected semantic target memory to be recalled despite 14 lexical "telemetry" matches');
+    assert(foundSemTarget._cosine >= 0.25, `Expected _cosine >= 0.25, got ${foundSemTarget._cosine}`);
+    pass('Semantic recall surfaces conceptually matching memory despite 12+ lexical keyword distractors');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
@@ -360,6 +467,11 @@ async function runTests() {
     for (const id of createdIds) {
       try {
         await req('DELETE', `/memories/${id}`);
+      } catch (_) {}
+    }
+    for (const id of createdLessonIds) {
+      try {
+        await req('DELETE', `/lessons/${id}`);
       } catch (_) {}
     }
   }
