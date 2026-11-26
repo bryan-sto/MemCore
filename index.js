@@ -2223,9 +2223,46 @@ async function routeHttpRequest(url, method, body, sendJson) {
 
 // ─── 8. HTTP Server ────────────────────────────────────────────────────────────
 
+const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const IMPORT_MAX_BODY_BYTES  = 10 * 1024 * 1024;
+const LOOPBACK_ORIGIN_RE     = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+function isAllowedOrigin(origin) {
+  return origin === 'null' || (typeof origin === 'string' && LOOPBACK_ORIGIN_RE.test(origin));
+}
+
+function isProtectedRoute(pathName, method) {
+  if (pathName === '/agentmemory/export' && method === 'GET') return true;
+  if (pathName === '/agentmemory/import' && method === 'POST') return true;
+  if (pathName === '/agentmemory/command/logs' && method === 'DELETE') return true;
+  if ((pathName === '/agentmemory/consolidate' || pathName === '/agentmemory/vacuum') && method === 'POST') return true;
+  if (method === 'DELETE' && (
+    /^\/agentmemory\/memories\/[^/]+$/.test(pathName) ||
+    /^\/agentmemory\/lessons\/[^/]+$/.test(pathName) ||
+    /^\/agentmemory\/slot\/[^/]+$/.test(pathName)
+  )) return true;
+  return false;
+}
+
+function isAuthorizedRequest(req) {
+  const apiKey = process.env.MEMCORE_API_KEY;
+  if (!apiKey) return true;
+  const auth = req.headers.authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) return false;
+  const token = auth.slice('Bearer '.length);
+  const a = Buffer.from(token, 'utf8');
+  const b = Buffer.from(apiKey, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 const server = http.createServer((req, res) => {
-  res.setHeader('Access-Control-Allow-Origin',  '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  const origin = req.headers.origin;
+  if (isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
@@ -2250,9 +2287,30 @@ const server = http.createServer((req, res) => {
 
   if (!req.url.startsWith('/agentmemory')) { sendJson(404, { error: 'Not Found' }); return; }
 
+  if (isProtectedRoute(parsedUrl.pathname, req.method) && !isAuthorizedRequest(req)) {
+    sendJson(401, { error: 'Unauthorized' });
+    return;
+  }
+
+  const maxBodyBytes = parsedUrl.pathname === '/agentmemory/import' ? IMPORT_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
   let rawBody = '';
-  req.on('data', chunk => rawBody += chunk);
+  let bodyBytes = 0;
+  let bodyTooLarge = false;
+
+  req.on('data', chunk => {
+    if (bodyTooLarge) return;
+    bodyBytes += Buffer.byteLength(chunk);
+    if (bodyBytes > maxBodyBytes) {
+      bodyTooLarge = true;
+      rawBody = '';
+      sendJson(413, { error: 'Request body too large' });
+      req.destroy();
+      return;
+    }
+    rawBody += chunk;
+  });
   req.on('end', async () => {
+    if (bodyTooLarge) return;
     let body = {};
     if (rawBody) {
       try { body = JSON.parse(rawBody); }

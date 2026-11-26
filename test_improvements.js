@@ -26,9 +26,9 @@ function fail(name, detail = '') {
   console.error(`[FAIL] ${name}${detail ? ' - ' + detail : ''}`);
 }
 
-function req(method, path, body = null) {
+function req(method, path, body = null, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
-    const data = body ? JSON.stringify(body) : null;
+    const data = body === null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
     const options = {
       hostname: HOST,
       port: PORT,
@@ -36,7 +36,8 @@ function req(method, path, body = null) {
       method,
       headers: {
         'Content-Type': 'application/json',
-        ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {})
+        ...(data !== null ? { 'Content-Length': Buffer.byteLength(data) } : {}),
+        ...extraHeaders
       }
     };
 
@@ -46,15 +47,15 @@ function req(method, path, body = null) {
       res.on('end', () => {
         try {
           const parsed = resBody ? JSON.parse(resBody) : null;
-          resolve({ status: res.statusCode, data: parsed });
+          resolve({ status: res.statusCode, headers: res.headers, data: parsed });
         } catch (_) {
-          resolve({ status: res.statusCode, data: resBody });
+          resolve({ status: res.statusCode, headers: res.headers, data: resBody });
         }
       });
     });
 
     request.on('error', reject);
-    if (data) request.write(data);
+    if (data !== null) request.write(data);
     request.end();
   });
 }
@@ -120,6 +121,44 @@ async function runTests() {
     assert(exportedMem, 'Expected created memory in export');
     assert(typeof exportedMem.embedding === 'string' && exportedMem.embedding.length > 2, 'Expected full embedding string preserved in export');
     pass('GET /agentmemory/export preserves full embedding on exported memories');
+
+    // 5. CORS origin restriction (AM-02)
+    console.log('\n5. CORS origin restriction');
+    const loopbackOrigin = 'http://localhost:3111';
+    const loopbackCorsRes = await req('GET', '/livez', null, { Origin: loopbackOrigin });
+    assert.strictEqual(loopbackCorsRes.status, 200, `Expected 200, got ${loopbackCorsRes.status}`);
+    assert.strictEqual(
+      loopbackCorsRes.headers['access-control-allow-origin'],
+      loopbackOrigin,
+      `Expected Access-Control-Allow-Origin to echo ${loopbackOrigin}, got ${loopbackCorsRes.headers['access-control-allow-origin']}`
+    );
+
+    const evilCorsRes = await req('GET', '/livez', null, { Origin: 'https://evil.example' });
+    assert.strictEqual(evilCorsRes.status, 200, `Expected 200, got ${evilCorsRes.status}`);
+    assert.strictEqual(
+      evilCorsRes.headers['access-control-allow-origin'],
+      undefined,
+      `Expected no Access-Control-Allow-Origin for external origin, got ${evilCorsRes.headers['access-control-allow-origin']}`
+    );
+    pass('CORS allows loopback origin and omits Access-Control-Allow-Origin for external origin');
+
+    // 6. OPTIONS preflight includes PATCH (AM-02)
+    console.log('\n6. OPTIONS preflight methods');
+    const optionsRes = await req('OPTIONS', '/memories', null, { Origin: loopbackOrigin });
+    assert.strictEqual(optionsRes.status, 204, `Expected 204, got ${optionsRes.status}`);
+    const allowMethods = optionsRes.headers['access-control-allow-methods'] || '';
+    assert(
+      allowMethods.split(',').map(m => m.trim()).includes('PATCH'),
+      `Expected Access-Control-Allow-Methods to include PATCH, got ${allowMethods}`
+    );
+    pass('OPTIONS preflight includes PATCH in Access-Control-Allow-Methods');
+
+    // 7. Oversized (> 2 MB) POST body returns HTTP 413 (AM-02)
+    console.log('\n7. Oversized POST body (> 2 MB)');
+    const oversizedPayload = JSON.stringify({ content: 'a'.repeat(2 * 1024 * 1024 + 1024) });
+    const oversizedRes = await req('POST', '/remember', oversizedPayload);
+    assert.strictEqual(oversizedRes.status, 413, `Expected 413, got ${oversizedRes.status}`);
+    pass('Oversized (> 2 MB) POST body returns HTTP 413');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
