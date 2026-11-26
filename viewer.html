@@ -1776,13 +1776,13 @@
           </div>
           <div class="tile-content">${esc(m.content)}</div>
           <div class="tile-footer-row">
-            ${(m.concepts || '').split(',').filter(Boolean).map(c => `<span class="pill-label" style="cursor:pointer" title="Click to filter by ${esc(c.trim())}" onclick="filterByConcept('${esc(c.trim())}')">${esc(c.trim())}</span>`).join('')}
+            ${(m.concepts || '').split(',').filter(Boolean).map(c => `<span class="pill-label" style="cursor:pointer" title="Click to filter by ${esc(c.trim())}" data-action="filter-concept" data-concept="${esc(c.trim())}">${esc(c.trim())}</span>`).join('')}
             ${(m.files || '').split(',').filter(Boolean).map(f => `<span class="pill-label file"><i class="fa-solid fa-file-code"></i> ${esc(f.trim())}</span>`).join('')}
             <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Edit memory" onclick="openEditMemory(this.dataset.id)" data-id="${esc(m.id)}">
+              <button class="btn-circle-utility" title="Edit memory" data-action="edit-memory" data-id="${esc(m.id)}">
                 <i class="fa-solid fa-pen-to-square"></i>
               </button>
-              <button class="btn-circle-utility" title="Delete memory" onclick="deleteMemory(this.dataset.id)" data-id="${esc(m.id)}">
+              <button class="btn-circle-utility" title="Delete memory" data-action="delete-memory" data-id="${esc(m.id)}">
                 <i class="fa-solid fa-trash-can"></i>
               </button>
             </div>
@@ -1806,8 +1806,8 @@
     editArea.innerHTML = `
       <textarea class="slot-editor-textarea" style="min-height:80px;width:100%;">${esc(origText)}</textarea>
       <div style="display:flex;gap:8px;justify-content:flex-end;">
-        <button class="btn-pill-utility" onclick="cancelEditMemory('${esc(id)}')">Cancel</button>
-        <button class="btn-pill-utility" style="color:var(--primary);font-weight:600;" onclick="saveEditMemory('${esc(id)}')">
+        <button class="btn-pill-utility" data-action="cancel-edit-memory" data-id="${esc(id)}">Cancel</button>
+        <button class="btn-pill-utility" style="color:var(--primary);font-weight:600;" data-action="save-edit-memory" data-id="${esc(id)}">
           <i class="fa-solid fa-check"></i> Save
         </button>
       </div>
@@ -1889,7 +1889,7 @@
             <span>${esc(s.project)}</span>
             <div style="display:flex;align-items:center;gap:4px;">
               ${!s.ended_at ? '<span class="status-badge online" style="font-size:10px;padding:2px 8px">Running</span>' : ''}
-              ${!s.ended_at ? `<button class="btn-pill-utility" onclick="endSession('${s.id}')" style="font-size:10px;padding:2px 8px;border-color:var(--danger);color:var(--danger);margin-left:4px;"><i class="fa-solid fa-circle-stop"></i> Stop</button>` : ''}
+              ${!s.ended_at ? `<button class="btn-pill-utility" data-action="end-session" data-session-id="${esc(s.id)}" style="font-size:10px;padding:2px 8px;border-color:var(--danger);color:var(--danger);margin-left:4px;"><i class="fa-solid fa-circle-stop"></i> Stop</button>` : ''}
             </div>
           </div>
           <div class="timeline-node-meta">
@@ -1926,7 +1926,7 @@
     return items.map(l => {
       const confPercent = Math.min(100, Math.round(((l.confidence ?? 1.0) / 10) * 100));
       return `
-        <div class="card-tile" id="les-${l.id}">
+        <div class="card-tile" id="les-${esc(l.id)}">
           <div class="tile-meta-row">
             <span class="tag-chip project">${esc(l.project || 'default')}</span>
             <span>updated ${fmtDate(l.updated_at)}</span>
@@ -1941,9 +1941,9 @@
             <span style="font-size:12px;color:var(--body-muted)">confidence level</span>
           </div>
           <div class="tile-footer-row">
-            ${(l.tags || '').split(',').filter(Boolean).map(t => `<span class="pill-label" style="cursor:pointer" title="Click to filter by ${esc(t.trim())}" onclick="filterByConcept('${esc(t.trim())}')">${esc(t.trim())}</span>`).join('')}
+            ${(l.tags || '').split(',').filter(Boolean).map(t => `<span class="pill-label" style="cursor:pointer" title="Click to filter by ${esc(t.trim())}" data-action="filter-concept" data-concept="${esc(t.trim())}">${esc(t.trim())}</span>`).join('')}
             <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Delete lesson" onclick="deleteLesson(this.dataset.id)" data-id="${l.id}">
+              <button class="btn-circle-utility" title="Delete lesson" data-action="delete-lesson" data-id="${esc(l.id)}">
                 <i class="fa-solid fa-trash-can"></i>
               </button>
             </div>
@@ -1977,15 +1977,15 @@
             ${s.pinned ? '<i class="fa-solid fa-thumbtack" style="color:var(--primary)"></i>' : ''}
             ${esc(s.label)}
           </div>
-          <button class="btn-circle-utility" title="Delete slot" onclick="deleteSlotUI(this.dataset.label)" data-label="${esc(s.label)}">
+          <button class="btn-circle-utility" title="Delete slot" data-action="delete-slot" data-label="${esc(s.label)}">
             <i class="fa-solid fa-trash-can"></i>
           </button>
         </div>
         ${s.description ? `<div class="slot-desc-text">${esc(s.description)}</div>` : ''}
         <textarea class="slot-editor-textarea" id="slot-editor-${esc(s.label)}" rows="4">${esc(s.content || '')}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px">
-          <span style="font-size:12px;color:var(--body-muted)"><span class="time-ago" data-timestamp="${esc(s.updated_at)}">${fmtAgo(s.updated_at)}</span> · scope: ${(s.scope || 'global')}</span>
-          <button class="btn-pill-utility" onclick="saveSlot(this.dataset.label)" data-label="${esc(s.label)}">
+          <span style="font-size:12px;color:var(--body-muted)"><span class="time-ago" data-timestamp="${esc(s.updated_at)}">${fmtAgo(s.updated_at)}</span> · scope: ${esc(s.scope || 'global')}</span>
+          <button class="btn-pill-utility" data-action="save-slot" data-label="${esc(s.label)}">
             <i class="fa-solid fa-floppy-disk" style="color:var(--primary)"></i> Save
           </button>
         </div>
@@ -2208,6 +2208,23 @@
     localStorage.setItem('theme', wasDark ? 'light' : 'dark');
     applyTheme();
   };
+
+  q('cardBody').addEventListener('click', (e) => {
+    const target = e.target.closest('[data-action]');
+    if (!target || !q('cardBody').contains(target)) return;
+    const { action, id, label, concept, sessionId } = target.dataset;
+    switch (action) {
+      case 'filter-concept': filterByConcept(concept); break;
+      case 'edit-memory': openEditMemory(id); break;
+      case 'cancel-edit-memory': cancelEditMemory(id); break;
+      case 'save-edit-memory': saveEditMemory(id); break;
+      case 'delete-memory': deleteMemory(id); break;
+      case 'end-session': endSession(sessionId); break;
+      case 'delete-lesson': deleteLesson(id); break;
+      case 'delete-slot': deleteSlotUI(label); break;
+      case 'save-slot': saveSlot(label); break;
+    }
+  });
 
   // ─── Initialization ──────────────────────────────────────────────────
   async function init() {

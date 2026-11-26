@@ -8,7 +8,9 @@
  */
 
 const assert = require('assert');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
 
 const PORT = parseInt(process.env.MEMCORE_PORT || '3111', 10);
 const HOST = '127.0.0.1';
@@ -159,6 +161,22 @@ async function runTests() {
     const oversizedRes = await req('POST', '/remember', oversizedPayload);
     assert.strictEqual(oversizedRes.status, 413, `Expected 413, got ${oversizedRes.status}`);
     pass('Oversized (> 2 MB) POST body returns HTTP 413');
+
+    // 8. Static XSS & attribute-injection checks in viewer.html (AM-03)
+    console.log('\n8. Static XSS & attribute-injection checks in viewer.html');
+    const viewerHtml = fs.readFileSync(path.join(__dirname, 'viewer.html'), 'utf8');
+    assert(!viewerHtml.includes('${s.scope'), 'Expected no unescaped ${s.scope in viewer.html');
+    assert(!viewerHtml.includes("endSession('${s.id}')"), "Expected no endSession('${s.id}') in viewer.html");
+    const forbiddenOnclicks = [
+      "onclick=\"filterByConcept('",
+      "onclick=\"cancelEditMemory('",
+      "onclick=\"saveEditMemory('",
+      "onclick=\"endSession('"
+    ];
+    for (const pattern of forbiddenOnclicks) {
+      assert(!viewerHtml.includes(pattern), `Expected no ${pattern} in viewer.html`);
+    }
+    pass('viewer.html passes static XSS and attribute-injection checks');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
