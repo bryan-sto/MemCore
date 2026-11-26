@@ -478,6 +478,11 @@ async function runTests() {
     console.log('\n19. Version sync and backup.js MEMCORE_DIR support (AM-10)');
     await runAm10Tests();
     pass('/agentmemory/livez version matches package.json "3.1.0" and backup.js parses cleanly and honors MEMCORE_DIR');
+
+    // 20. Module-DAG / export smoke test for src/*.js (AM-11)
+    console.log('\n20. Module-DAG / export smoke test (AM-11)');
+    runAm11ModuleSmokeTest();
+    pass('All src/*.js modules require() cleanly without circular deps and expose expected exports');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
@@ -833,6 +838,50 @@ async function runAm10Tests() {
     assert(files.length === 1, `Expected 1 backup file in MEMCORE_DIR/backups, found ${files.length}`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function runAm11ModuleSmokeTest() {
+  const expectedExports = [
+    ['./src/config.js', ['PORT', 'HOST', 'IS_DAEMON', 'MEMCORE_DIR', 'DB_PATH', 'LOG_FILE', 'VERSION', 'HOOK_IGNORE_TOOLS', 'HOOK_MIN_CONTENT_LEN', 'FAILURE_PATTERN', 'LESSON_RETRY_WINDOW_MS', 'initLogging']],
+    ['./src/db.js', ['initDb', 'getDb', 'closeDb', 'prepare', 'resolveSessionId', 'bootstrapRESTSession', 'bootstrapMCPSession']],
+    ['./src/embeddings.js', ['embeddingLRUCache', 'getEmbedding', 'encodeEmbedding', 'decodeEmbedding', 'vectorCache', 'cosineSimilarity', 'backfillNullEmbeddings']],
+    ['./src/search.js', ['tokenise', 'bm25Rank', 'expandQueryConcepts', 'indexConceptEdges', 'searchMemories', 'searchLessons']],
+    ['./src/memories.js', ['saveMemory', 'deleteMemory', 'saveLesson', 'deleteLesson', 'createSlot', 'getSlot', 'replaceSlot', 'appendSlot', 'deleteSlot', 'summarizeSession', 'consolidateDatabase', 'ccrStore', 'ccrRetrieve', 'getCompressionSafetyScore', 'mineFailures', 'buildContextPack', 'exportAll', 'importAll']],
+    ['./src/hooks.js', ['processHookEvent', 'updateVerbosityPreference']],
+    ['./src/http.js', ['routeHttpRequest', 'isAllowedOrigin', 'isProtectedRoute', 'isAuthorizedRequest', 'createHttpServer']],
+    ['./src/mcp.js', ['toolsRegistry', 'executeMcpTool', 'handleMcpRequest', 'attachMcpStdio']],
+    ['./src/relay.js', ['checkServerAlive', 'runMcpRelayMode']],
+  ];
+
+  for (const [relPath, keys] of expectedExports) {
+    const mod = require(relPath);
+    assert(mod && typeof mod === 'object', `Expected object export from ${relPath}`);
+    for (const key of keys) {
+      assert(mod[key] !== undefined, `Expected export "${key}" on ${relPath}`);
+    }
+  }
+
+  // Verify each module requires cleanly in an isolated child process without touching live db.sqlite
+  const isolatedTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'memcore-am11-dag-'));
+  try {
+    const modulesList = expectedExports.map(([relPath]) => relPath);
+    const script = [
+      `const mods = ${JSON.stringify(modulesList)};`,
+      'for (const m of mods) {',
+      '  const loaded = require(m);',
+      '  if (!loaded || typeof loaded !== "object") throw new Error("Failed loading " + m);',
+      '}',
+    ].join('\n');
+    const res = spawnSync(process.execPath, ['-e', script], {
+      cwd: __dirname,
+      env: { ...process.env, MEMCORE_DIR: isolatedTmp },
+      encoding: 'utf8',
+    });
+    assert.strictEqual(res.status, 0, `Isolated module require failed: ${res.stderr}`);
+    assert(!fs.existsSync(path.join(isolatedTmp, 'db.sqlite')), 'Expected requiring src/*.js not to open db.sqlite');
+  } finally {
+    fs.rmSync(isolatedTmp, { recursive: true, force: true });
   }
 }
 

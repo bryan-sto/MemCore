@@ -1275,9 +1275,8 @@
     document.querySelectorAll('.nav-tab-chip').forEach(n => n.classList.remove('active'));
     if (targetBtn) targetBtn.classList.add('active');
     
-    if (simulationActive && tab !== 'graph') {
-      cancelAnimationFrame(simulationActive);
-      simulationActive = null;
+    if (tab !== 'graph') {
+      cleanupConceptGraph();
     }
 
     q('canvasTitle').textContent = {
@@ -1514,6 +1513,19 @@
 
   // ─── Render: Concept Graph ───────────────────────────────────────────
   let simulationActive = null;
+  let graphMouseUpHandler = null;
+  const GRAPH_SLEEP_ENERGY_THRESHOLD = 0.002;
+
+  function cleanupConceptGraph() {
+    if (simulationActive) {
+      cancelAnimationFrame(simulationActive);
+      simulationActive = null;
+    }
+    if (graphMouseUpHandler) {
+      window.removeEventListener('mouseup', graphMouseUpHandler);
+      graphMouseUpHandler = null;
+    }
+  }
 
   function renderGraphTab(edges) {
     if (!edges.length) {
@@ -1534,6 +1546,8 @@
   function drawConceptGraph(edges) {
     const canvas = q('graphCanvas');
     if (!canvas) return;
+
+    cleanupConceptGraph();
 
     const rect = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -1595,6 +1609,9 @@
         if (dx * dx + dy * dy < n.radius * n.radius * 2) {
           dragNode = n;
           clickedNode = n;
+          if (!simulationActive) {
+            simulationActive = requestAnimationFrame(tick);
+          }
           break;
         }
       }
@@ -1619,7 +1636,7 @@
       }
     };
 
-    window.onmouseup = () => {
+    graphMouseUpHandler = () => {
       if (clickedNode && dragNode) {
         const dx = mouseX - clickStartX;
         const dy = mouseY - clickStartY;
@@ -1630,6 +1647,7 @@
       dragNode = null;
       clickedNode = null;
     };
+    window.addEventListener('mouseup', graphMouseUpHandler);
 
     const kLink = 0.05;
     const kRepel = 220;
@@ -1637,12 +1655,11 @@
     const damping = 0.82;
     const maxSpeed = 7;
 
-    if (simulationActive) {
-      cancelAnimationFrame(simulationActive);
-    }
-
     function tick() {
-      if (currentTab !== 'graph' || !q('graphCanvas')) return;
+      if (currentTab !== 'graph' || !q('graphCanvas')) {
+        cleanupConceptGraph();
+        return;
+      }
 
       // 1. Repel force between all nodes (Coulomb-like linear repulsion with safety clamp)
       for (let i = 0; i < nodes.length; i++) {
@@ -1679,6 +1696,7 @@
       });
 
       // 3. Motion integration, center gravity, velocity clamping, and boundary containment
+      let totalKineticEnergy = 0;
       nodes.forEach(n => {
         if (n === dragNode) return;
         const dx = width / 2 - n.x;
@@ -1703,6 +1721,8 @@
         if (n.x >= width - n.radius) { n.x = width - n.radius; n.vx = -n.vx * 0.3; }
         if (n.y <= n.radius) { n.y = n.radius; n.vy = -n.vy * 0.3; }
         if (n.y >= height - n.radius) { n.y = height - n.radius; n.vy = -n.vy * 0.3; }
+
+        totalKineticEnergy += n.vx * n.vx + n.vy * n.vy;
       });
 
       ctx.clearRect(0, 0, width, height);
@@ -1742,6 +1762,12 @@
         ctx.textBaseline = 'middle';
         ctx.fillText(n.name, n.x, n.y);
       });
+
+      const avgEnergy = nodes.length > 0 ? (totalKineticEnergy / nodes.length) : 0;
+      if (!dragNode && avgEnergy < GRAPH_SLEEP_ENERGY_THRESHOLD) {
+        simulationActive = null;
+        return;
+      }
 
       simulationActive = requestAnimationFrame(tick);
     }
@@ -2239,21 +2265,34 @@
   }
 
   // ─── Polling Task ────────────────────────────────────────────────────
-  setInterval(async () => {
-    await checkStatus();
-    await updateStats();
-    await loadProjects();
+  let isPolling = false;
+  async function pollRefresh() {
+    if (document.hidden || isPolling) return;
+    isPolling = true;
+    try {
+      await Promise.all([checkStatus(), updateStats(), loadProjects()]);
 
-    const active = document.activeElement;
-    const isEditing = active && (active.id === 'searchInput' || active.tagName === 'TEXTAREA' || active.id === 'newContent' || active.classList.contains('field-input') || active.classList.contains('field-select'));
+      const active = document.activeElement;
+      const isEditing = active && (active.id === 'searchInput' || active.tagName === 'TEXTAREA' || active.id === 'newContent' || active.classList.contains('field-input') || active.classList.contains('field-select'));
 
-    if (currentTab === 'slots' && active?.tagName === 'TEXTAREA') return;
-    if (currentTab === 'graph') return;
-    if (showNewForm) return;
-    if (isEditing) return;
+      if (currentTab === 'slots' && active?.tagName === 'TEXTAREA') return;
+      if (currentTab === 'graph') return;
+      if (showNewForm) return;
+      if (isEditing) return;
 
-    await loadData();
-  }, POLL_INTERVAL_MS);
+      await loadData();
+    } finally {
+      isPolling = false;
+    }
+  }
+
+  setInterval(pollRefresh, POLL_INTERVAL_MS);
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      pollRefresh();
+    }
+  });
 
   init();
 </script>
