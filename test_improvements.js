@@ -177,6 +177,80 @@ async function runTests() {
       assert(!viewerHtml.includes(pattern), `Expected no ${pattern} in viewer.html`);
     }
     pass('viewer.html passes static XSS and attribute-injection checks');
+
+    // 9. Single-sided orphan concept edge pruning on consolidate (AM-04)
+    console.log('\n9. Single-sided orphan concept edge pruning on consolidate');
+    const sharedAliveRes = await req('POST', '/remember', {
+      content: `AM-04 alive shared concept memory ${Date.now()} ${Math.random().toString(36).slice(2)}`,
+      type: 'arch',
+      concepts: 'am04sharedconcept,am04aliveconcept',
+      project: testProject
+    });
+    assert.strictEqual(sharedAliveRes.status, 201, `Expected 201, got ${sharedAliveRes.status}`);
+    createdIds.push(sharedAliveRes.data.id);
+
+    const sharedDeadRes = await req('POST', '/remember', {
+      content: `AM-04 dead unique concept memory ${Date.now()} ${Math.random().toString(36).slice(2)}`,
+      type: 'arch',
+      concepts: 'am04sharedconcept,am04deadconcept',
+      project: testProject
+    });
+    assert.strictEqual(sharedDeadRes.status, 201, `Expected 201, got ${sharedDeadRes.status}`);
+
+    const delDeadRes = await req('DELETE', `/memories/${sharedDeadRes.data.id}`);
+    assert.strictEqual(delDeadRes.status, 200, `Expected 200 on delete, got ${delDeadRes.status}`);
+
+    const consolidateRes = await req('POST', '/consolidate');
+    assert.strictEqual(consolidateRes.status, 200, `Expected 200 on consolidate, got ${consolidateRes.status}`);
+
+    const conceptsAfterConsolidate = await req('GET', `/concepts?project=${encodeURIComponent(testProject)}&limit=100`);
+    assert.strictEqual(conceptsAfterConsolidate.status, 200, `Expected 200, got ${conceptsAfterConsolidate.status}`);
+    const hasDeadEdge = conceptsAfterConsolidate.data.some(
+      e => e.concept_a === 'am04deadconcept' || e.concept_b === 'am04deadconcept'
+    );
+    const hasAliveEdge = conceptsAfterConsolidate.data.some(
+      e => (e.concept_a === 'am04aliveconcept' && e.concept_b === 'am04sharedconcept') ||
+           (e.concept_a === 'am04sharedconcept' && e.concept_b === 'am04aliveconcept')
+    );
+    assert(!hasDeadEdge, 'Expected single-sided orphan edge involving am04deadconcept to be pruned');
+    assert(hasAliveEdge, 'Expected active edge between am04aliveconcept and am04sharedconcept to remain');
+    pass('Single-sided orphan concept edge pruned by POST /agentmemory/consolidate');
+
+    // 10. Dedup merge does not double-increment existing concept pair weights (AM-04)
+    console.log('\n10. Dedup merge concept edge weight preservation');
+    const dedupContent = `AM-04 dedup merge edge weight verification ${Date.now()} ${Math.random().toString(36).slice(2)}`;
+    const dedupFirstRes = await req('POST', '/remember', {
+      content: dedupContent,
+      type: 'arch',
+      concepts: 'am04dedupa,am04dedupb',
+      project: testProject
+    });
+    assert.strictEqual(dedupFirstRes.status, 201, `Expected 201, got ${dedupFirstRes.status}`);
+    createdIds.push(dedupFirstRes.data.id);
+
+    const dedupSecondRes = await req('POST', '/remember', {
+      content: dedupContent,
+      type: 'arch',
+      concepts: 'am04dedupa,am04dedupb,am04dedupc',
+      project: testProject
+    });
+    assert.strictEqual(dedupSecondRes.status, 201, `Expected 201, got ${dedupSecondRes.status}`);
+    assert.strictEqual(dedupSecondRes.data.merged, true, 'Expected second save to merge with existing memory');
+    assert.strictEqual(dedupSecondRes.data.id, dedupFirstRes.data.id, 'Expected merged memory id to match original');
+
+    const conceptsAfterDedup = await req('GET', `/concepts?project=${encodeURIComponent(testProject)}&limit=100`);
+    assert.strictEqual(conceptsAfterDedup.status, 200, `Expected 200, got ${conceptsAfterDedup.status}`);
+    const findEdge = (x, y) => {
+      const [a, b] = [x, y].sort();
+      return conceptsAfterDedup.data.find(e => e.concept_a === a && e.concept_b === b);
+    };
+    const existingEdge = findEdge('am04dedupa', 'am04dedupb');
+    const newEdgeAC = findEdge('am04dedupa', 'am04dedupc');
+    const newEdgeBC = findEdge('am04dedupb', 'am04dedupc');
+    assert(existingEdge && existingEdge.weight === 1, `Expected existing edge weight === 1, got ${existingEdge ? existingEdge.weight : 'missing'}`);
+    assert(newEdgeAC && newEdgeAC.weight === 1, `Expected new edge (a, c) weight === 1, got ${newEdgeAC ? newEdgeAC.weight : 'missing'}`);
+    assert(newEdgeBC && newEdgeBC.weight === 1, `Expected new edge (b, c) weight === 1, got ${newEdgeBC ? newEdgeBC.weight : 'missing'}`);
+    pass('Dedup merge with extra tag preserves existing concept pair weight and indexes new edges');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {

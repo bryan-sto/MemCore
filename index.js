@@ -717,7 +717,9 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
       if (safeToMerge) {
         // Merge concept tags
         const existingTags = new Set((cand.concepts || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean));
-        normConcepts.split(',').map(t => t.trim().toLowerCase()).filter(Boolean).forEach(t => existingTags.add(t));
+        const incomingTags = normConcepts.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+        const newlyAddedConcepts = [...new Set(incomingTags.filter(t => !existingTags.has(t)))];
+        incomingTags.forEach(t => existingTags.add(t));
         const mergedConcepts = [...existingTags].join(',');
 
         // Merge files
@@ -748,8 +750,26 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
           `).run(cand.content, mergedConcepts, mergedFiles, cand.id);
         } catch (_) {}
 
-        // Index newly introduced concept edges
-        indexConceptEdges(mergedConcepts, normProject);
+        // Index only edges involving newly added concepts
+        if (newlyAddedConcepts.length > 0 && existingTags.size >= 2) {
+          const newlyAddedSet = new Set(newlyAddedConcepts);
+          const mergedList = [...existingTags];
+          const edgeProject = normProject || '';
+          const stmt = db.prepare(`
+            INSERT INTO concept_edges (concept_a, concept_b, weight, project)
+            VALUES (?, ?, 1, ?)
+            ON CONFLICT(concept_a, concept_b, project) DO UPDATE SET weight = weight + 1
+          `);
+          for (let i = 0; i < mergedList.length; i++) {
+            for (let j = i + 1; j < mergedList.length; j++) {
+              if (!newlyAddedSet.has(mergedList[i]) && !newlyAddedSet.has(mergedList[j])) continue;
+              const [a, b] = [mergedList[i], mergedList[j]].sort();
+              try {
+                stmt.run(a, b, edgeProject);
+              } catch (_) {}
+            }
+          }
+        }
 
         return {
           id: cand.id,
@@ -1603,7 +1623,7 @@ function consolidateDatabase() {
       const edges = db.prepare('SELECT concept_a, concept_b, project FROM concept_edges').all();
       const delEdge = db.prepare('DELETE FROM concept_edges WHERE concept_a = ? AND concept_b = ? AND project IS ?');
       for (const e of edges) {
-        if (!activeConcepts.has(e.concept_a.toLowerCase()) && !activeConcepts.has(e.concept_b.toLowerCase())) {
+        if (!activeConcepts.has(e.concept_a.toLowerCase()) || !activeConcepts.has(e.concept_b.toLowerCase())) {
           const res = delEdge.run(e.concept_a, e.concept_b, e.project);
           if (res.changes > 0) edgesPruned += res.changes;
         }
@@ -2303,8 +2323,10 @@ const server = http.createServer((req, res) => {
     if (bodyBytes > maxBodyBytes) {
       bodyTooLarge = true;
       rawBody = '';
-      sendJson(413, { error: 'Request body too large' });
-      req.destroy();
+      res.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' });
+      res.end(JSON.stringify({ error: 'Request body too large' }), () => {
+        if (!req.destroyed) req.destroy();
+      });
       return;
     }
     rawBody += chunk;
