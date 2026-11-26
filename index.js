@@ -61,23 +61,25 @@ const FAILURE_PATTERN = /error|failed|exception|rejected|timeout|exit code [1-9]
 const LESSON_RETRY_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 const _recentToolFailures = new Map(); // tool_name -> { content, timestamp, project }
 
-if (!fs.existsSync(MEMCORE_DIR)) {
-  fs.mkdirSync(MEMCORE_DIR, { recursive: true });
-}
-
 // ─── 2. Logging ───────────────────────────────────────────────────────────────
 
-const logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
-const _origErr  = console.error;
-console.error = function (...args) {
-  const msg = args.map(a =>
-    a instanceof Error ? a.stack : (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))
-  ).join(' ');
-  logStream.write(`[${new Date().toISOString()}] ${msg}\n`);
-  _origErr.apply(console, args);
-};
+function initLogging() {
+  if (!fs.existsSync(MEMCORE_DIR)) {
+    fs.mkdirSync(MEMCORE_DIR, { recursive: true });
+  }
 
-console.error(`[MemCore v${VERSION}] Starting up. DB: ${DB_PATH}`);
+  const logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
+  const _origErr  = console.error;
+  console.error = function (...args) {
+    const msg = args.map(a =>
+      a instanceof Error ? a.stack : (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))
+    ).join(' ');
+    logStream.write(`[${new Date().toISOString()}] ${msg}\n`);
+    _origErr.apply(console, args);
+  };
+
+  console.error(`[MemCore v${VERSION}] Starting up. DB: ${DB_PATH}`);
+}
 
 // ─── 2b. Fast-path: if REST server already up, run as thin MCP stdio relay ────
 //
@@ -223,15 +225,77 @@ async function runMcpRelayMode() {
   process.stdin.resume();
 }
 
-// Boot sequence: check if server alive first, then decide path
-(async () => {
-  const alive = await checkServerAlive();
-  if (alive) {
-    await runMcpRelayMode();
-    return; // don't fall through to DB init below
+/** Encode a numerical embedding vector into a compact Float32Array Buffer BLOB. */
+function encodeEmbedding(vec) {
+  if (!vec) return null;
+  const f32 = vec instanceof Float32Array ? vec : new Float32Array(vec);
+  if (f32.length === 0) return null;
+  return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
+}
+
+/** Decode an embedding from a Uint8Array/Buffer BLOB or legacy JSON string into Float32Array. */
+function decodeEmbedding(raw) {
+  if (raw == null) return null;
+  if (raw instanceof Float32Array) {
+    return raw.length > 0 ? raw : null;
   }
-  startFullServer();
-})();
+  if (Array.isArray(raw)) {
+    return raw.length > 0 ? new Float32Array(raw) : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (!Array.isArray(parsed) || parsed.length === 0) return null;
+      return new Float32Array(parsed);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (raw instanceof Uint8Array || ArrayBuffer.isView(raw)) {
+    if (raw.byteLength === 0 || raw.byteLength % 4 !== 0) return null;
+    const copied = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    return new Float32Array(copied);
+  }
+  if (raw instanceof ArrayBuffer) {
+    if (raw.byteLength === 0 || raw.byteLength % 4 !== 0) return null;
+    return new Float32Array(raw.slice(0));
+  }
+  return null;
+}
+
+/** Calculate Cosine Similarity between two numerical vectors (Float32Array or Array). */
+function cosineSimilarity(vecA, vecB) {
+  if (!vecA || !vecB) return 0;
+  const len = vecA.length;
+  if (!len || len !== vecB.length) return 0;
+  let dotProduct = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i++) {
+    const a = vecA[i];
+    const b = vecB[i];
+    dotProduct += a * b;
+    normA += a * a;
+    normB += b * b;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+// Boot sequence: check if server alive first, then decide path
+if (require.main === module) {
+  initLogging();
+  (async () => {
+    const alive = await checkServerAlive();
+    if (alive) {
+      await runMcpRelayMode();
+      return; // don't fall through to DB init below
+    }
+    startFullServer();
+  })();
+}
 
 function startFullServer() {
 
@@ -500,6 +564,26 @@ let pipelineInstance = null;
 let pipelinePromise = null;
 const embeddingLRUCache = new Map();
 const MAX_EMBEDDING_CACHE = 256;
+const vectorCache = new Map(); // Map<string, { vec: Float32Array, project: string }>
+let vectorCacheLoaded = false;
+
+/** Lazily populate the in-memory vector cache from memories.embedding. */
+function ensureVectorCache() {
+  if (vectorCacheLoaded) return vectorCache;
+  try {
+    const rows = db.prepare('SELECT id, project, embedding FROM memories WHERE embedding IS NOT NULL').all();
+    for (const row of rows) {
+      const vec = decodeEmbedding(row.embedding);
+      if (vec) {
+        vectorCache.set(row.id, { vec, project: row.project || '' });
+      }
+    }
+    vectorCacheLoaded = true;
+  } catch (err) {
+    console.error('[MemCore] Vector cache load error:', err.message);
+  }
+  return vectorCache;
+}
 
 /** Generate 384-dimensional normalized vector embedding via local Wasm Transformers.js */
 async function getEmbedding(text) {
@@ -533,7 +617,7 @@ async function getEmbedding(text) {
     }
     pipelineInstance = await pipelinePromise;
     const output = await pipelineInstance(text, { pooling: 'mean', normalize: true });
-    const vec = Array.from(output.data);
+    const vec = new Float32Array(output.data);
     if (embeddingLRUCache.size >= MAX_EMBEDDING_CACHE) {
       const firstKey = embeddingLRUCache.keys().next().value;
       embeddingLRUCache.delete(firstKey);
@@ -696,7 +780,8 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
 
   // Generate embedding once upfront to avoid double calculation in dedup pass
   const embedding = await getEmbedding(content);
-  const embeddingStr = embedding ? JSON.stringify(embedding) : null;
+  const embeddingVec = embedding ? (embedding instanceof Float32Array ? embedding : new Float32Array(embedding)) : null;
+  const embeddingBlob = embeddingVec ? encodeEmbedding(embeddingVec) : null;
 
   // Polarity / negation keywords to prevent conflicting instruction overwrites
   const POLARITY_TOKENS = new Set(['not', 'never', 'no', 'none', 'always', 'only', 'disable', 'disabled', 'enable', 'enabled', 'true', 'false', 'allow', 'deny', 'prevent', 'avoid']);
@@ -704,7 +789,7 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
 
   // 1. Dedup pass on ingestion (reinforce = false so candidates are not falsely boosted)
   try {
-    const candidates = await searchMemories(content, 3, normProject, 0, embedding, false);
+    const candidates = await searchMemories(content, 3, normProject, 0, embeddingVec, false);
     for (const cand of candidates) {
       const exactMatch = cand.type === type && cand.content.trim().toLowerCase() === content.trim().toLowerCase();
       
@@ -804,7 +889,11 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
 
   db.prepare(
     'INSERT INTO memories (id, session_id, content, type, concepts, files, project, timestamp, confidence, embedding, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, ?)'
-  ).run(id, sid, content, type, normConcepts, normFiles, normProject, ts, embeddingStr, normSource);
+  ).run(id, sid, content, type, normConcepts, normFiles, normProject, ts, embeddingBlob, normSource);
+
+  if (embeddingVec) {
+    vectorCache.set(id, { vec: embeddingVec, project: normProject });
+  }
 
   try {
     db.prepare(
@@ -819,7 +908,7 @@ async function saveMemory(content, type = 'observation', concepts = '', files = 
   // Index concept relationships for graph expansion
   indexConceptEdges(normConcepts, normProject);
 
-  return { id, session_id: sid, content, type, concepts: normConcepts, files: normFiles, project: normProject, timestamp: ts, confidence: 1.0, has_embedding: Boolean(embedding), source: normSource };
+  return { id, session_id: sid, content, type, concepts: normConcepts, files: normFiles, project: normProject, timestamp: ts, confidence: 1.0, has_embedding: Boolean(embeddingVec), source: normSource };
 }
 
 /** Delete a memory by ID. */
@@ -829,22 +918,8 @@ function deleteMemory(id) {
   if (!existing) return false;
   db.prepare('DELETE FROM memories WHERE id = ?').run(id);
   try { db.prepare('DELETE FROM memories_fts WHERE content_id = ?').run(id); } catch (_) {}
+  vectorCache.delete(id);
   return true;
-}
-
-/** Calculate Cosine Similarity between two numerical vectors. */
-function cosineSimilarity(vecA, vecB) {
-  if (!vecA || !vecB || vecA.length !== vecB.length) return 0;
-  let dotProduct = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < vecA.length; i++) {
-    dotProduct += vecA[i] * vecB[i];
-    normA += vecA[i] * vecA[i];
-    normB += vecB[i] * vecB[i];
-  }
-  if (normA === 0 || normB === 0) return 0;
-  return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
 /**
@@ -866,7 +941,8 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
   console.error(`[DB READ] searchMemories query="${query}" expanded=[${tokens.join(',')}] project="${normProject}"`);
 
   // Generate query embedding asynchronously (or reuse pre-computed)
-  const queryVec = queryEmbedding || await getEmbedding(query);
+  const rawQueryVec = queryEmbedding || await getEmbedding(query);
+  const queryVec = rawQueryVec ? (rawQueryVec instanceof Float32Array ? rawQueryVec : new Float32Array(rawQueryVec)) : null;
 
   let results = [];
 
@@ -892,6 +968,35 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
     `).all(...params);
   }
 
+  const seen = new Set(results.map(r => r.id));
+
+  // Scan in-memory vector cache so semantic vector search covers all cached memories
+  const vectorScoreMap = new Map();
+  if (queryVec) {
+    ensureVectorCache();
+    const semanticMatches = [];
+    for (const [id, entry] of vectorCache.entries()) {
+      if (normProject && entry.project !== normProject) continue;
+      const sim = cosineSimilarity(queryVec, entry.vec);
+      vectorScoreMap.set(id, sim);
+      if (sim >= 0.25 && !seen.has(id)) {
+        semanticMatches.push({ id, sim });
+      }
+    }
+    semanticMatches.sort((a, b) => b.sim - a.sim);
+    const topSemantic = semanticMatches.slice(0, Math.max(limit * 3, 20));
+    if (topSemantic.length > 0) {
+      const fetchMemStmt = db.prepare('SELECT * FROM memories WHERE id = ?');
+      for (const m of topSemantic) {
+        const row = fetchMemStmt.get(m.id);
+        if (row && !seen.has(row.id)) {
+          results.push(row);
+          seen.add(row.id);
+        }
+      }
+    }
+  }
+
   // Fallback: if candidates are few, pull recent memories to enable semantic vector matches
   if (results.length < limit * 2) {
     const recentParams = [];
@@ -901,7 +1006,6 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
       SELECT * FROM memories WHERE 1=1 ${normProject ? 'AND project = ?' : ''} ORDER BY timestamp DESC LIMIT ?
     `).all(...recentParams);
 
-    const seen = new Set(results.map(r => r.id));
     recent.forEach(r => {
       if (!seen.has(r.id)) {
         results.push(r);
@@ -917,11 +1021,16 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
   const K_RRF = 60;
   const withVector = bm25Scored.map((doc, bm25Index) => {
     let vectorScore = 0;
-    if (queryVec && doc.embedding) {
-      try {
-        const docVec = JSON.parse(doc.embedding);
-        vectorScore = cosineSimilarity(queryVec, docVec);
-      } catch (_) {}
+    if (queryVec) {
+      if (vectorScoreMap.has(doc.id)) {
+        vectorScore = vectorScoreMap.get(doc.id);
+      } else if (doc.embedding) {
+        const docVec = decodeEmbedding(doc.embedding);
+        if (docVec) {
+          vectorScore = cosineSimilarity(queryVec, docVec);
+          vectorCache.set(doc.id, { vec: docVec, project: doc.project || '' });
+        }
+      }
     }
     return { ...doc, _cosine: vectorScore, _bm25Rank: (doc._bm25 && doc._bm25 > 0) ? (bm25Index + 1) : null };
   });
@@ -980,7 +1089,7 @@ async function searchMemories(query, limit = 5, project = '', tokenBudget = 0, q
   // Strip raw embedding vectors from returned objects to save tokens
   const sanitized = ranked.map(doc => {
     const { embedding: _emb, ...rest } = doc;
-    return { ...rest, has_embedding: Boolean(doc.embedding) };
+    return { ...rest, has_embedding: Boolean(doc.embedding && doc.embedding.length > 0) };
   });
 
   // Token-budget trim (approximate: chars / 4 ≈ tokens)
@@ -1336,11 +1445,22 @@ async function processHookEvent(event, data = {}) {
 
 /** Export full DB as a single JSON snapshot. Note: ccr_cache is excluded intentionally as it is transient/short-lived by design. */
 function exportAll() {
+  const rawMemories = db.prepare('SELECT * FROM memories ORDER BY timestamp DESC').all();
+  const memories = rawMemories.map(m => {
+    if (m.embedding == null || typeof m.embedding === 'string') {
+      return m;
+    }
+    const decoded = decodeEmbedding(m.embedding);
+    return {
+      ...m,
+      embedding: decoded ? JSON.stringify(Array.from(decoded)) : null
+    };
+  });
   return {
     exported_at:   new Date().toISOString(),
     version:       VERSION,
     sessions:      db.prepare('SELECT * FROM sessions ORDER BY started_at DESC').all(),
-    memories:      db.prepare('SELECT * FROM memories ORDER BY timestamp DESC').all(),
+    memories,
     observations:  db.prepare('SELECT * FROM observations ORDER BY timestamp DESC').all(),
     lessons:       db.prepare('SELECT * FROM lessons ORDER BY updated_at DESC').all(),
     slots:         db.prepare('SELECT * FROM slots ORDER BY label ASC').all(),
@@ -1462,9 +1582,15 @@ async function importAll(data) {
       }
     }
     
+    const pendingVectors = [];
     if (Array.isArray(data.memories)) {
       for (const m of data.memories) {
-        insertMemory.run(m.id, m.session_id, m.content, m.type, m.concepts, m.files, m.project, m.timestamp, m.confidence ?? 1.0, m.embedding, m.source ?? 'mcp', m.last_referenced_at ?? null);
+        const decodedVec = decodeEmbedding(m.embedding);
+        const embBlob = decodedVec ? encodeEmbedding(decodedVec) : null;
+        insertMemory.run(m.id, m.session_id, m.content, m.type, m.concepts, m.files, m.project, m.timestamp, m.confidence ?? 1.0, embBlob, m.source ?? 'mcp', m.last_referenced_at ?? null);
+        if (decodedVec) {
+          pendingVectors.push([m.id, { vec: decodedVec, project: m.project || '' }]);
+        }
         if (insertMemoryFts) {
           try {
             insertMemoryFts.run(m.content, m.concepts || '', m.files || '', m.id);
@@ -1509,6 +1635,11 @@ async function importAll(data) {
     }
 
     db.exec('COMMIT;');
+    vectorCache.clear();
+    for (const [id, entry] of pendingVectors) {
+      vectorCache.set(id, entry);
+    }
+    vectorCacheLoaded = true;
   } catch (err) {
     db.exec('ROLLBACK;');
     throw err;
@@ -1541,6 +1672,7 @@ function consolidateDatabase() {
     const updateMemoryConf = db.prepare('UPDATE memories SET confidence = ? WHERE id = ?');
     let memoriesDecayed = 0;
     let memoriesPruned = 0;
+    const prunedMemoryIds = [];
 
     for (const m of memories) {
       const currentConf = m.confidence ?? 1.0;
@@ -1565,6 +1697,7 @@ function consolidateDatabase() {
         if (deleteMemoryFts) {
           try { deleteMemoryFts.run(m.id); } catch (_) {}
         }
+        prunedMemoryIds.push(m.id);
         memoriesPruned++;
       } else {
         updateMemoryConf.run(newConf, m.id);
@@ -1645,6 +1778,9 @@ function consolidateDatabase() {
     }
 
     db.exec('COMMIT;');
+    for (const prunedId of prunedMemoryIds) {
+      vectorCache.delete(prunedId);
+    }
 
     // 7. Compact database (must run outside active transaction)
     db.exec('PRAGMA incremental_vacuum(100);');
@@ -1944,17 +2080,25 @@ async function routeHttpRequest(url, method, body, sendJson) {
     const concepts = body.concepts !== undefined ? (Array.isArray(body.concepts) ? body.concepts.join(',') : String(body.concepts)) : existing.concepts;
     const files = body.files !== undefined ? (Array.isArray(body.files) ? body.files.join(',') : String(body.files)) : existing.files;
 
-    let embeddingStr = existing.embedding;
+    let embeddingVec = decodeEmbedding(existing.embedding);
+    let embeddingBlob = embeddingVec ? encodeEmbedding(embeddingVec) : null;
     if (body.content !== undefined && body.content !== existing.content) {
       const emb = await getEmbedding(content);
-      embeddingStr = emb ? JSON.stringify(emb) : null;
+      embeddingVec = emb ? (emb instanceof Float32Array ? emb : new Float32Array(emb)) : null;
+      embeddingBlob = embeddingVec ? encodeEmbedding(embeddingVec) : null;
     }
 
     db.prepare(`
       UPDATE memories
       SET content = ?, type = ?, concepts = ?, files = ?, embedding = ?
       WHERE id = ?
-    `).run(content, type, concepts, files, embeddingStr, id);
+    `).run(content, type, concepts, files, embeddingBlob, id);
+
+    if (embeddingVec) {
+      vectorCache.set(id, { vec: embeddingVec, project: existing.project || '' });
+    } else {
+      vectorCache.delete(id);
+    }
 
     try {
       db.prepare(`
@@ -2819,3 +2963,5 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT',  () => shutdown('SIGINT'));
 
 } // end startFullServer()
+
+module.exports = { encodeEmbedding, decodeEmbedding, cosineSimilarity };

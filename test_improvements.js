@@ -11,6 +11,7 @@ const assert = require('assert');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { encodeEmbedding, decodeEmbedding, cosineSimilarity } = require('./index.js');
 
 const PORT = parseInt(process.env.MEMCORE_PORT || '3111', 10);
 const HOST = '127.0.0.1';
@@ -285,6 +286,73 @@ async function runTests() {
       `Expected last_referenced_at === ${expectedRefAt}, got ${reimportedMem.last_referenced_at}`
     );
     pass('Export/import round-trip preserves last_referenced_at');
+
+    // 13. encodeEmbedding / decodeEmbedding round-trip and legacy JSON compatibility (AM-07)
+    console.log('\n13. encodeEmbedding / decodeEmbedding round-trip and legacy JSON decoding');
+    const sampleVec = Array.from({ length: 384 }, (_, i) => Math.sin(i + 1) * 0.1);
+    const encodedBlob = encodeEmbedding(sampleVec);
+    assert(Buffer.isBuffer(encodedBlob), 'Expected encodeEmbedding to return a Buffer');
+    assert.strictEqual(encodedBlob.byteLength, 1536, `Expected 1536 bytes for 384 floats, got ${encodedBlob.byteLength}`);
+
+    const decodedBlob = decodeEmbedding(encodedBlob);
+    assert(decodedBlob instanceof Float32Array, 'Expected decodeEmbedding(Buffer) to return Float32Array');
+    assert.strictEqual(decodedBlob.length, 384, `Expected 384 floats, got ${decodedBlob.length}`);
+    for (let i = 0; i < 384; i++) {
+      assert(Math.abs(decodedBlob[i] - Math.fround(sampleVec[i])) < 1e-6, `Mismatch at index ${i}`);
+    }
+
+    // Verify safe copy/slice when byteOffset is not 4-byte aligned
+    const unalignedWrapper = Buffer.alloc(1540);
+    encodedBlob.copy(unalignedWrapper, 2);
+    const unalignedSlice = unalignedWrapper.subarray(2, 1538);
+    const decodedUnaligned = decodeEmbedding(unalignedSlice);
+    assert(decodedUnaligned instanceof Float32Array && decodedUnaligned.length === 384, 'Expected unaligned Uint8Array slice to decode safely');
+    assert.strictEqual(decodeEmbedding(Buffer.from([1, 2, 3])), null, 'Expected non-multiple-of-4 buffer to return null');
+
+    const legacyJsonStr = JSON.stringify(sampleVec);
+    const decodedLegacy = decodeEmbedding(legacyJsonStr);
+    assert(decodedLegacy instanceof Float32Array, 'Expected decodeEmbedding(JSON string) to return Float32Array');
+    assert.strictEqual(decodedLegacy.length, 384, `Expected 384 floats from legacy JSON, got ${decodedLegacy.length}`);
+    const simRoundTrip = cosineSimilarity(decodedBlob, decodedLegacy);
+    assert(simRoundTrip > 0.9999, `Expected cosineSimilarity ~ 1.0, got ${simRoundTrip}`);
+    pass('encodeEmbedding / decodeEmbedding round-trips 384 floats in 1,536 bytes and decodes legacy JSON');
+
+    // 14. Export JSON-parseable embeddings + import + smart-search vector similarity (AM-07)
+    console.log('\n14. Export JSON embedding + import + smart-search vector similarity');
+    const semanticContent = 'Photosynthesis converts sunlight into chemical energy inside plant chloroplasts';
+    const semanticSaveRes = await req('POST', '/remember', {
+      content: semanticContent,
+      type: 'arch',
+      concepts: 'am07botany,am07chloroplast',
+      project: testProject
+    });
+    assert.strictEqual(semanticSaveRes.status, 201, `Expected 201, got ${semanticSaveRes.status}`);
+    createdIds.push(semanticSaveRes.data.id);
+
+    const am07ExportRes = await req('GET', '/export');
+    assert.strictEqual(am07ExportRes.status, 200, `Expected 200 on export, got ${am07ExportRes.status}`);
+    const exportedSemantic = am07ExportRes.data.memories.find(m => m.id === semanticSaveRes.data.id);
+    assert(exportedSemantic, 'Expected newly saved memory in export');
+    assert.strictEqual(typeof exportedSemantic.embedding, 'string', 'Expected exported embedding to be a JSON string');
+    const parsedExportEmb = JSON.parse(exportedSemantic.embedding);
+    assert(Array.isArray(parsedExportEmb) && parsedExportEmb.length === 384, `Expected 384-dim JSON-parseable embedding, got length ${parsedExportEmb && parsedExportEmb.length}`);
+
+    const am07ImportRes = await req('POST', '/import', am07ExportRes.data);
+    assert.strictEqual(am07ImportRes.status, 200, `Expected 200 on import, got ${am07ImportRes.status}`);
+    assert.strictEqual(am07ImportRes.data && am07ImportRes.data.success, true, 'Expected success === true on import');
+
+    const vectorSearchRes = await req('POST', '/smart-search', {
+      query: 'how green leaves transform solar rays into sugar fuel',
+      project: testProject,
+      limit: 5
+    });
+    assert.strictEqual(vectorSearchRes.status, 200, `Expected 200 on smart-search, got ${vectorSearchRes.status}`);
+    const matchedSemantic = vectorSearchRes.data.find(m => m.id === semanticSaveRes.data.id);
+    assert(matchedSemantic, 'Expected imported memory to be found via vector similarity after import');
+    assert(matchedSemantic._cosine >= 0.25, `Expected _cosine >= 0.25, got ${matchedSemantic._cosine}`);
+    assert.strictEqual(matchedSemantic.has_embedding, true, 'Expected has_embedding === true on vector match');
+    assert.strictEqual(matchedSemantic.embedding, undefined, 'Expected raw embedding omitted on smart-search result');
+    pass('GET /export returns JSON-parseable embeddings and POST /import + smart-search finds them by vector similarity');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
