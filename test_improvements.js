@@ -13,7 +13,7 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { encodeEmbedding, decodeEmbedding, cosineSimilarity } = require('./index.js');
 
 const PORT = parseInt(process.env.MEMCORE_PORT || '3111', 10);
@@ -473,6 +473,11 @@ async function runTests() {
     console.log('\n18. EADDRINUSE transition and ECONNRESET relay retry (AM-09)');
     await runAm09EaddrinuseRetryTest();
     pass('EADDRINUSE transitions cleanly into relay mode, releases DB handle, and retries once after ECONNRESET');
+
+    // 19. /agentmemory/livez version matches package.json "3.1.0" and backup.js honors MEMCORE_DIR (AM-10)
+    console.log('\n19. Version sync and backup.js MEMCORE_DIR support (AM-10)');
+    await runAm10Tests();
+    pass('/agentmemory/livez version matches package.json "3.1.0" and backup.js parses cleanly and honors MEMCORE_DIR');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
@@ -794,6 +799,39 @@ async function runAm09EaddrinuseRetryTest() {
       if (typeof mockServer.closeAllConnections === 'function') mockServer.closeAllConnections();
       mockServer.close(() => resolve());
     });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function runAm10Tests() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  assert.strictEqual(pkg.version, '3.1.0', `Expected package.json version "3.1.0", got "${pkg.version}"`);
+
+  const livezRes = await req('GET', '/livez');
+  assert.strictEqual(livezRes.status, 200, `Expected 200 from /agentmemory/livez, got ${livezRes.status}`);
+  assert.strictEqual(livezRes.data && livezRes.data.version, pkg.version, `Expected /livez version "${pkg.version}", got "${livezRes.data && livezRes.data.version}"`);
+
+  const backupPath = path.join(__dirname, 'backup.js');
+  const checkRes = spawnSync(process.execPath, ['--check', backupPath], { encoding: 'utf8' });
+  assert.strictEqual(checkRes.status, 0, `Expected backup.js --check to pass: ${checkRes.stderr}`);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'memcore-am10-backup-'));
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const tmpDb = new DatabaseSync(path.join(tmpDir, 'db.sqlite'));
+    tmpDb.exec('CREATE TABLE IF NOT EXISTS test_tbl (id INTEGER PRIMARY KEY, val TEXT); INSERT INTO test_tbl (val) VALUES (\'ok\');');
+    tmpDb.close();
+
+    const runRes = spawnSync(process.execPath, [backupPath], {
+      env: { ...process.env, MEMCORE_DIR: tmpDir },
+      encoding: 'utf8'
+    });
+    assert.strictEqual(runRes.status, 0, `Expected backup.js to exit 0 with MEMCORE_DIR, got ${runRes.status}: ${runRes.stderr}`);
+    const backupsDir = path.join(tmpDir, 'backups');
+    assert(fs.existsSync(backupsDir), 'Expected backups directory to be created inside MEMCORE_DIR');
+    const files = fs.readdirSync(backupsDir).filter(f => f.startsWith('db-backup-') && f.endsWith('.sqlite'));
+    assert(files.length === 1, `Expected 1 backup file in MEMCORE_DIR/backups, found ${files.length}`);
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }

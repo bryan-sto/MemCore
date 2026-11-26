@@ -3,7 +3,8 @@
   "_instructions": [
     "For Claude Code: merge the 'hooks' block below into your ~/.claude/settings.json",
     "For Codex CLI: merge into ~/.codex/settings.json",
-    "For agy: place this file next to gemini-extension.json and reference it"
+    "For agy: place this file next to gemini-extension.json and reference it",
+    "Note: if your hook runner executes outside the MemCore root, replace \"hooks/auto-capture.js\" with the full path to auto-capture.js"
   ],
 
   "hooks": {
@@ -13,7 +14,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"D:\\Personal Project\\am\\hooks\\auto-capture.js\"",
+            "command": "node \"hooks/auto-capture.js\"",
             "env": { "MEMCORE_EVENT": "PostToolUse" }
           }
         ]
@@ -25,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"D:\\Personal Project\\am\\hooks\\auto-capture.js\"",
+            "command": "node \"hooks/auto-capture.js\"",
             "env": { "MEMCORE_EVENT": "SessionEnd" }
           }
         ]
@@ -37,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"D:\\Personal Project\\am\\hooks\\auto-capture.js\"",
+            "command": "node \"hooks/auto-capture.js\"",
             "env": { "MEMCORE_EVENT": "SessionStart" }
           }
         ]

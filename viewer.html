@@ -982,7 +982,7 @@
   <div class="global-nav">
     <div class="logo-area">
       <i class="fa-solid fa-cube"></i>
-      <span>MemCore Server<span class="logo-version"> v3.0.0</span></span>
+      <span>MemCore Server <span class="logo-version" id="logoVersion"></span></span>
     </div>
     <div class="nav-actions">
       <div class="status-badge offline" id="statusBadge">
@@ -1207,7 +1207,11 @@
   // ─── Status Liveness Check ────────────────────────────────────────────
   async function checkStatus() {
     try {
-      await api('/agentmemory/livez');
+      const data = await api('/agentmemory/livez');
+      if (data && data.version) {
+        const verEl = q('logoVersion');
+        if (verEl) verEl.textContent = `v${data.version}`;
+      }
       if (!isOnline) {
         isOnline = true;
         q('statusBadge').className = 'status-badge online';

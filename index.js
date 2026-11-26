@@ -31,7 +31,6 @@ const HOST        = process.env.MEMCORE_HOST || '127.0.0.1';
 const IS_DAEMON   = process.argv.includes('--daemon');
 function resolveMemcoreDir() {
   if (process.env.MEMCORE_DIR) return process.env.MEMCORE_DIR;
-  if (fs.existsSync('D:\\Personal Project\\am\\db.sqlite')) return 'D:\\Personal Project\\am';
   if (fs.existsSync(path.join(__dirname, 'db.sqlite'))) return __dirname;
   const fallback = path.join(os.homedir(), '.memcore');
   if (!fs.existsSync(fallback)) {
@@ -43,7 +42,7 @@ function resolveMemcoreDir() {
 const MEMCORE_DIR = resolveMemcoreDir();
 const DB_PATH     = path.join(MEMCORE_DIR, 'db.sqlite');
 const LOG_FILE    = path.join(MEMCORE_DIR, 'memcore.log');
-const VERSION     = '3.1.0';
+const VERSION     = require('./package.json').version;
 
 // Auto-capture filter: tool names containing these strings are ignored (too noisy)
 const HOOK_IGNORE_TOOLS = new Set([
@@ -64,18 +63,41 @@ const _recentToolFailures = new Map(); // tool_name -> { content, timestamp, pro
 
 // ─── 2. Logging ───────────────────────────────────────────────────────────────
 
+const LOG_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+
 function initLogging() {
   if (!fs.existsSync(MEMCORE_DIR)) {
     fs.mkdirSync(MEMCORE_DIR, { recursive: true });
   }
 
-  const logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
+  let currentLogSize = 0;
+  try {
+    if (fs.existsSync(LOG_FILE)) {
+      currentLogSize = fs.statSync(LOG_FILE).size;
+      if (currentLogSize > LOG_MAX_BYTES) {
+        fs.renameSync(LOG_FILE, LOG_FILE + '.1');
+        currentLogSize = 0;
+      }
+    }
+  } catch (_) {}
+
+  let logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
   const _origErr  = console.error;
   console.error = function (...args) {
     const msg = args.map(a =>
       a instanceof Error ? a.stack : (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))
     ).join(' ');
-    logStream.write(`[${new Date().toISOString()}] ${msg}\n`);
+    const line = `[${new Date().toISOString()}] ${msg}\n`;
+    currentLogSize += Buffer.byteLength(line, 'utf8');
+    if (currentLogSize > LOG_MAX_BYTES) {
+      try {
+        logStream.end();
+        fs.renameSync(LOG_FILE, LOG_FILE + '.1');
+        logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
+        currentLogSize = Buffer.byteLength(line, 'utf8');
+      } catch (_) {}
+    }
+    logStream.write(line);
     _origErr.apply(console, args);
   };
 
@@ -626,6 +648,35 @@ function ensureVectorCache() {
     console.error('[MemCore] Vector cache load error:', err.message);
   }
   return vectorCache;
+}
+
+/** Low-priority async backfill for up to 25 memories missing embeddings. */
+async function backfillNullEmbeddings() {
+  let rows;
+  try {
+    rows = db.prepare('SELECT id, content, project FROM memories WHERE embedding IS NULL LIMIT 25').all();
+  } catch (_) {
+    return;
+  }
+  if (!rows || rows.length === 0) return;
+
+  const updateStmt = db.prepare('UPDATE memories SET embedding = ? WHERE id = ?');
+  let backfilled = 0;
+  for (const row of rows) {
+    if (!row.content) continue;
+    await new Promise(resolve => setImmediate(resolve));
+    const vec = await getEmbedding(row.content);
+    if (!vec) continue;
+    const blob = encodeEmbedding(vec);
+    try {
+      updateStmt.run(blob, row.id);
+      vectorCache.set(row.id, { vec: vec instanceof Float32Array ? vec : new Float32Array(vec), project: row.project || '' });
+      backfilled++;
+    } catch (_) {}
+  }
+  if (backfilled > 0) {
+    console.error(`[MemCore] Backfilled embeddings for ${backfilled} memories.`);
+  }
 }
 
 /** Generate 384-dimensional normalized vector embedding via local Wasm Transformers.js */
@@ -2571,6 +2622,9 @@ server.listen(PORT, HOST, () => {
   // Defer embedding model warmup until listen succeeds so EADDRINUSE racers skip ~200 MB Wasm alloc
   getEmbedding('warmup').then(() => {
     console.error('[MemCore] Local embedding pipeline pre-loaded and warmed up.');
+    backfillNullEmbeddings().catch((err) => {
+      console.error('[MemCore] Embedding backfill error:', err.message);
+    });
   }).catch((err) => {
     console.error('[MemCore] Local embedding pre-load failed:', err.message);
   });

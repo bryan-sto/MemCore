@@ -16,20 +16,20 @@
  *   MEMCORE_EVENT - override event type (PostToolUse|UserPrompt|SessionStart|SessionEnd|Manual)
  *
  * Exit codes:
- *   0 - success (or gracefully skipped)
- *   1 - server unreachable or fatal error
+ *   0 - always exits 0 (success, skipped, or server unreachable) so hook runners do not block the agent
  */
 
 const http = require('http');
 
+const HAS_EXPLICIT_PORT = Boolean(process.env.MEMCORE_PORT);
 const PORT  = parseInt(process.env.MEMCORE_PORT || '3111', 10);
 const EVENT = process.env.MEMCORE_EVENT || '';
 
-function postToMemcore(payload) {
+function postToMemcore(payload, targetPort = PORT, canFallback = !HAS_EXPLICIT_PORT && targetPort === 3111) {
   const body = JSON.stringify(payload);
   const opts = {
     hostname: '127.0.0.1',
-    port:     PORT,
+    port:     targetPort,
     path:     '/agentmemory/hook',
     method:   'POST',
     headers:  { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
@@ -44,6 +44,14 @@ function postToMemcore(payload) {
   });
 
   req.on('error', err => {
+    const isConnRefused = err && (
+      err.code === 'ECONNREFUSED' ||
+      (Array.isArray(err.errors) && err.errors.some(e => e && e.code === 'ECONNREFUSED'))
+    );
+    if (isConnRefused && canFallback) {
+      postToMemcore(payload, 3112, false);
+      return;
+    }
     process.exit(0);
   });
 

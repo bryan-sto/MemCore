@@ -4,9 +4,16 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const DB_DIR = __dirname;
+function resolveMemcoreDir() {
+  if (process.env.MEMCORE_DIR) return process.env.MEMCORE_DIR;
+  if (fs.existsSync(path.join(__dirname, 'db.sqlite'))) return __dirname;
+  return path.join(os.homedir(), '.memcore');
+}
+
+const DB_DIR = resolveMemcoreDir();
 const DB_PATH = path.join(DB_DIR, 'db.sqlite');
 const BACKUPS_DIR = path.join(DB_DIR, 'backups');
 

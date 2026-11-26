@@ -1,6 +1,6 @@
 {
   "name": "memcore",
-  "version": "1.0.0",
+  "version": "3.1.0",
   "description": "Lightweight SQLite-based local memory server clone for AI coding agents",
   "main": "index.js",
   "type": "commonjs",
