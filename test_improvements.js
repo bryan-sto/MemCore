@@ -483,6 +483,11 @@ async function runTests() {
     console.log('\n20. Module-DAG / export smoke test (AM-11)');
     runAm11ModuleSmokeTest();
     pass('All src/*.js modules require() cleanly without circular deps and expose expected exports');
+
+    // 21. Dashboard endpoints & viewer.html layout/offline checks (AM-12)
+    console.log('\n21. Dashboard /projects, type/offset filtering, and viewer.html layout checks');
+    await runViewerDashboardTests(testProject);
+    pass('Dashboard /projects, type/offset filters, and viewer.html layout/offline/CSP checks passed');
   } catch (err) {
     fail('AM-01 verification failed', err ? (err.stack || err.message || String(err)) : 'Unknown error');
   } finally {
@@ -883,6 +888,42 @@ function runAm11ModuleSmokeTest() {
   } finally {
     fs.rmSync(isolatedTmp, { recursive: true, force: true });
   }
+}
+
+async function runViewerDashboardTests(existingProject) {
+  const projRes = await req('GET', '/projects');
+  assert.strictEqual(projRes.status, 200, `Expected 200 from /projects, got ${projRes.status}`);
+  assert(Array.isArray(projRes.data) && projRes.data.includes(existingProject), `Expected /projects to include ${existingProject}`);
+
+  const typePage1 = await req('GET', `/memories?project=${encodeURIComponent(existingProject)}&type=arch&limit=1&offset=0`);
+  assert.strictEqual(typePage1.status, 200, `Expected 200 from filtered /memories, got ${typePage1.status}`);
+  assert(Array.isArray(typePage1.data) && typePage1.data.length === 1 && typePage1.data[0].type === 'arch', 'Expected 1 arch memory at offset=0');
+
+  const typeEmpty = await req('GET', `/memories?project=${encodeURIComponent(existingProject)}&type=env&limit=5&offset=0`);
+  assert.strictEqual(typeEmpty.status, 200);
+  assert.strictEqual(typeEmpty.data.length, 0, 'Expected 0 env memories for test project');
+
+  const viewerHtmlRes = await new Promise((resolve, reject) => {
+    const request = http.request({ hostname: HOST, port: PORT, path: '/viewer', method: 'GET' }, (res) => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+  assert.strictEqual(viewerHtmlRes.status, 200, `Expected 200 from GET /viewer, got ${viewerHtmlRes.status}`);
+  const html = viewerHtmlRes.body;
+  assert(!html.includes('fonts.googleapis.com'), 'Expected no Google Fonts CDN in viewer.html');
+  assert(!html.includes('cdnjs.cloudflare.com'), 'Expected no FontAwesome CDN in viewer.html');
+  assert(!/\sonclick\s*=/.test(html), 'Expected no inline onclick handlers in viewer.html');
+  assert(html.includes('--rounded-full:'), 'Expected --rounded-full CSS variable defined');
+  assert(html.includes('@media (max-width:'), 'Expected responsive @media query in viewer.html');
+  assert(html.includes('Authorization'), 'Expected Bearer Authorization header support in viewer.html');
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert(scriptMatch && scriptMatch[1], 'Expected inline <script> block in viewer.html');
+  new (require('vm').Script)(scriptMatch[1], { filename: 'viewer.inline.js' });
 }
 
 runTests().catch(err => {

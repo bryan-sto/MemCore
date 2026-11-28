@@ -158,13 +158,33 @@ async function routeHttpRequest(url, method, body, sendJson) {
     return;
   }
 
+  // GET /agentmemory/projects
+  if (pathName === '/agentmemory/projects' && method === 'GET') {
+    const rows = prepare(`
+      SELECT DISTINCT project FROM (
+        SELECT project FROM sessions
+        UNION
+        SELECT project FROM memories
+      )
+      WHERE project IS NOT NULL AND project != ''
+      ORDER BY project ASC
+    `).all();
+    sendJson(200, rows.map(r => r.project));
+    return;
+  }
+
   // GET /agentmemory/memories
   if (pathName === '/agentmemory/memories' && method === 'GET') {
     const lim = parseInt(parsedUrl.searchParams.get('limit') || '100', 10);
+    const offset = Math.max(0, parseInt(parsedUrl.searchParams.get('offset') || '0', 10) || 0);
+    const typeParam = parsedUrl.searchParams.get('type') || '';
     const cols = 'id, session_id, content, type, concepts, files, project, timestamp, confidence, source, last_referenced_at, (embedding IS NOT NULL) AS has_embedding';
-    const list = projectParam
-      ? prepare(`SELECT ${cols} FROM memories WHERE project = ? ORDER BY timestamp DESC LIMIT ?`).all(projectParam, lim)
-      : prepare(`SELECT ${cols} FROM memories ORDER BY timestamp DESC LIMIT ?`).all(lim);
+    const conds = [];
+    const params = [];
+    if (projectParam) { conds.push('project = ?'); params.push(projectParam); }
+    if (typeParam) { conds.push('type = ?'); params.push(typeParam); }
+    const whereClause = conds.length ? `WHERE ${conds.join(' AND ')} ` : '';
+    const list = prepare(`SELECT ${cols} FROM memories ${whereClause}ORDER BY timestamp DESC LIMIT ? OFFSET ?`).all(...params, lim, offset);
     sendJson(200, list);
     return;
   }
@@ -230,9 +250,10 @@ async function routeHttpRequest(url, method, body, sendJson) {
   // GET /agentmemory/observations
   if (pathName === '/agentmemory/observations' && method === 'GET') {
     const lim = parseInt(parsedUrl.searchParams.get('limit') || '100', 10);
+    const offset = Math.max(0, parseInt(parsedUrl.searchParams.get('offset') || '0', 10) || 0);
     const list = projectParam
-      ? prepare('SELECT o.* FROM observations o JOIN sessions s ON s.id = o.session_id WHERE s.project = ? ORDER BY o.timestamp DESC LIMIT ?').all(projectParam, lim)
-      : prepare('SELECT * FROM observations ORDER BY timestamp DESC LIMIT ?').all(lim);
+      ? prepare('SELECT o.* FROM observations o JOIN sessions s ON s.id = o.session_id WHERE s.project = ? ORDER BY o.timestamp DESC LIMIT ? OFFSET ?').all(projectParam, lim, offset)
+      : prepare('SELECT * FROM observations ORDER BY timestamp DESC LIMIT ? OFFSET ?').all(lim, offset);
     sendJson(200, list);
     return;
   }
