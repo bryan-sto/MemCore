@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MemCore Dashboard</title>
   <meta name="description" content="MemCore local hybrid memory server dashboard for AI coding agents." />
+  <meta name="theme-color" id="themeColorMeta" content="#f5f5f7" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23000000'/%3E%3Cpath d='M50 20 L80 35 L80 65 L50 80 L20 65 L20 35 Z' fill='none' stroke='%232997ff' stroke-width='8' stroke-linejoin='round'/%3E%3Cpath d='M50 20 L50 80 M20 35 L50 50 L80 35' fill='none' stroke='%232997ff' stroke-width='8' stroke-linejoin='round'/%3E%3C/svg%3E">
   <style>
     *, *::before, *::after {
@@ -14,6 +15,7 @@
     }
 
     :root {
+      color-scheme: light;
       --primary: #0066cc;
       --primary-focus: #0071e3;
       --primary-on-dark: #2997ff;
@@ -54,7 +56,9 @@
       --rounded-full: 9999px;
     }
 
+    html.dark-theme,
     body.dark-theme {
+      color-scheme: dark;
       --ink: #f5f5f7;
       --body: #f5f5f7;
       --body-muted: #98989d;
@@ -82,6 +86,10 @@
       line-height: 1.45;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
+    }
+
+    button {
+      touch-action: manipulation;
     }
 
     button:focus-visible,
@@ -309,15 +317,15 @@
       flex-direction: column;
       gap: var(--space-lg);
       overflow-y: auto;
+      overscroll-behavior: contain;
       flex-shrink: 0;
       z-index: 100;
     }
 
     .sidebar-section-title {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
+      letter-spacing: -0.01em;
       color: var(--body-muted);
       margin-bottom: var(--space-xs);
     }
@@ -367,6 +375,7 @@
 
     .nav-count-badge {
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 11px;
       font-weight: 600;
       padding: 1px 7px;
@@ -419,7 +428,7 @@
       background: var(--canvas);
       color: var(--ink);
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .type-filter-chip:hover {
@@ -457,7 +466,8 @@
       font-weight: 600;
       letter-spacing: -0.2px;
       color: var(--ink);
-      margin-right: 4px;
+      text-wrap: balance;
+      margin: 0 4px 0 0;
     }
 
     .search-pill-wrap {
@@ -579,6 +589,7 @@
       font-size: 14px;
       line-height: 1.55;
       color: var(--ink);
+      max-width: 76ch;
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -641,6 +652,7 @@
 
     .score-badge {
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 11px;
       color: var(--body-muted);
       background: var(--surface-pearl);
@@ -667,7 +679,7 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .btn-circle-utility:hover {
@@ -691,6 +703,7 @@
 
     .conf-metric-tag {
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 13px;
       font-weight: 600;
       color: var(--primary);
@@ -862,10 +875,9 @@
     }
 
     .input-label {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: -0.01em;
       color: var(--body-muted);
     }
 
@@ -926,6 +938,9 @@
       padding: 20px;
       width: 100%;
       max-width: 420px;
+      max-height: 90vh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
       gap: var(--space-md);
@@ -981,7 +996,7 @@
       color: #ffffff;
       transform: translateY(12px);
       opacity: 0;
-      transition: all 0.2s ease;
+      transition: transform 0.2s ease, opacity 0.2s ease;
       pointer-events: none;
     }
 
@@ -1010,6 +1025,7 @@
 
     .data-table td {
       padding: 8px 6px;
+      font-variant-numeric: tabular-nums;
     }
 
     ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -1081,6 +1097,14 @@
         padding: 5px 7px;
       }
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1099,11 +1123,11 @@
       </div>
     </div>
     <div class="nav-actions">
-      <button class="btn-pill-utility" id="btnConsolidate" title="Run database decay & consolidation"></button>
-      <button class="btn-pill-utility" id="btnExport" title="Export database to JSON file"></button>
-      <button class="btn-pill-utility" id="btnImport" title="Import database from JSON snapshot file"></button>
+      <button class="btn-pill-utility" id="btnConsolidate" title="Run database decay & consolidation" aria-label="Consolidate database"></button>
+      <button class="btn-pill-utility" id="btnExport" title="Export database to JSON file" aria-label="Export database"></button>
+      <button class="btn-pill-utility" id="btnImport" title="Import database from JSON snapshot file" aria-label="Import database"></button>
       <input type="file" id="importFileInput" accept=".json" style="display:none;" />
-      <button class="btn-pill-utility" id="btnApiKey" title="Configure optional MEMCORE_API_KEY"></button>
+      <button class="btn-pill-utility" id="btnApiKey" title="Configure optional MEMCORE_API_KEY" aria-label="Configure API key"></button>
       <button class="btn-pill-utility" id="btnThemeToggle" title="Toggle dark/light mode" aria-label="Toggle dark/light mode"></button>
     </div>
   </header>
@@ -1147,7 +1171,7 @@
       </div>
 
       <div>
-        <div class="sidebar-section-title">Filter Project</div>
+        <label class="sidebar-section-title" for="projectFilter" style="display:block;">Filter Project</label>
         <select class="select-utility" id="projectFilter">
           <option value="">All Projects</option>
         </select>
@@ -1171,10 +1195,10 @@
     <!-- Main Content Workspace -->
     <main class="main-canvas">
       <div class="canvas-toolbar">
-        <span class="canvas-title" id="canvasTitle">Memories</span>
+        <h1 class="canvas-title" id="canvasTitle">Memories</h1>
         <div class="search-pill-wrap" id="searchBarWrap">
           <span class="search-icon" id="searchIcon"></span>
-          <input type="text" class="search-input-field" id="searchInput" placeholder="Search memories via hybrid FTS5 + vector..." />
+          <input type="text" class="search-input-field" id="searchInput" aria-label="Search" autocomplete="off" placeholder="Search memories via hybrid FTS5 + vector…" />
           <span class="search-kbd">/</span>
         </div>
         <button class="btn-pill primary" id="btnNew"></button>
@@ -1195,7 +1219,7 @@
       <div style="font-size:13px;color:var(--body-muted)">
         If the server is started with <code>MEMCORE_API_KEY</code>, enter it here for protected delete, consolidate, export, and import actions. Stored only in this browser tab session.
       </div>
-      <input type="password" class="field-input" id="apiKeyInput" placeholder="Bearer token (leave empty to clear)" />
+      <input type="password" class="field-input" id="apiKeyInput" aria-label="MemCore API key" autocomplete="off" placeholder="Bearer token (leave empty to clear)" />
       <div class="form-actions-row">
         <button class="btn-pill ghost" id="btnApiKeyCancel">Cancel</button>
         <button class="btn-pill primary" id="btnApiKeySave">Save Key</button>
@@ -1204,7 +1228,7 @@
   </div>
 
   <!-- Notification Toast -->
-  <div id="notificationToast"></div>
+  <div id="notificationToast" role="status" aria-live="polite"></div>
 
 <script>
   const q = id => document.getElementById(id);
@@ -1285,7 +1309,10 @@
   function applyTheme() {
     const isDark = localStorage.getItem('theme') === 'dark' ||
       (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.classList.toggle('dark-theme', isDark);
     document.body.classList.toggle('dark-theme', isDark);
+    const meta = q('themeColorMeta');
+    if (meta) meta.setAttribute('content', isDark ? '#111113' : '#f5f5f7');
     const toggleBtn = q('btnThemeToggle');
     if (toggleBtn) {
       toggleBtn.innerHTML = isDark
@@ -1503,11 +1530,12 @@
 
     q('searchBarWrap').style.display = ['memories', 'lessons', 'observations'].includes(tab) ? '' : 'none';
     q('searchInput').placeholder = {
-      memories: 'Search memories via hybrid FTS5 + vector...',
-      lessons: 'Search lessons by content, context, or tags...',
-      observations: 'Filter observations...',
-    }[tab] || 'Search...';
+      memories: 'Search memories via hybrid FTS5 + vector…',
+      lessons: 'Search lessons by content, context, or tags…',
+      observations: 'Filter observations…',
+    }[tab] || 'Search…';
     q('typeFilterSection').style.display = tab === 'memories' ? '' : 'none';
+    syncUrlState();
     updateNewButtonLabel();
     loadData();
   }
@@ -1738,17 +1766,17 @@
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--space-md);">
           <div class="card-tile" style="text-align:center;align-items:center;gap:6px;">
             <div style="font-size:12px;text-transform:uppercase;color:var(--body-muted);font-weight:600;">Total Saved</div>
-            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);color:var(--primary-focus);">${totalSaved.toLocaleString()}</div>
+            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--primary-focus);">${totalSaved.toLocaleString()}</div>
             <div style="font-size:12px;color:var(--body-muted);">tokens</div>
           </div>
           <div class="card-tile" style="text-align:center;align-items:center;gap:6px;">
             <div style="font-size:12px;text-transform:uppercase;color:var(--body-muted);font-weight:600;">Savings %</div>
-            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);color:var(--success);">${(isNaN(avgPct) ? 0 : avgPct).toFixed(1)}%</div>
+            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--success);">${(isNaN(avgPct) ? 0 : avgPct).toFixed(1)}%</div>
             <div style="font-size:12px;color:var(--body-muted);">avg efficiency</div>
           </div>
           <div class="card-tile" style="text-align:center;align-items:center;gap:6px;">
             <div style="font-size:12px;text-transform:uppercase;color:var(--body-muted);font-weight:600;">Commands</div>
-            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);color:var(--ink);">${totalCommands.toLocaleString()}</div>
+            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink);">${totalCommands.toLocaleString()}</div>
             <div style="font-size:12px;color:var(--body-muted);">processed</div>
           </div>
         </div>
@@ -2128,9 +2156,9 @@
             ${(m.concepts || '').split(',').filter(Boolean).map(c => `<span class="pill-label" style="cursor:pointer" title="Filter by ${esc(c.trim())}" data-action="filter-concept" data-concept="${esc(c.trim())}">${esc(c.trim())}</span>`).join('')}
             ${(m.files || '').split(',').filter(Boolean).map(f => `<span class="pill-label file">${iconSvg('file')} ${esc(f.trim())}</span>`).join('')}
             <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Copy memory text" data-action="copy-text" data-id="${esc(m.id)}" data-kind="mem">${iconSvg('copy')}</button>
-              <button class="btn-circle-utility" title="Edit memory" data-action="edit-memory" data-id="${esc(m.id)}">${iconSvg('edit')}</button>
-              <button class="btn-circle-utility danger" title="Delete memory" data-action="delete-memory" data-id="${esc(m.id)}">${iconSvg('trash')}</button>
+              <button class="btn-circle-utility" title="Copy memory text" aria-label="Copy memory text" data-action="copy-text" data-id="${esc(m.id)}" data-kind="mem">${iconSvg('copy')}</button>
+              <button class="btn-circle-utility" title="Edit memory" aria-label="Edit memory" data-action="edit-memory" data-id="${esc(m.id)}">${iconSvg('edit')}</button>
+              <button class="btn-circle-utility danger" title="Delete memory" aria-label="Delete memory" data-action="delete-memory" data-id="${esc(m.id)}">${iconSvg('trash')}</button>
             </div>
           </div>
         </div>`;
@@ -2218,7 +2246,7 @@
             <span class="time-ago" data-timestamp="${esc(o.timestamp)}" style="opacity:0.75">${fmtAgo(o.timestamp)}</span>
             <span class="tag-chip uuid" title="Session: ${esc(o.session_id)}">session: ${esc((o.session_id || '').slice(0, 8))}...</span>
             <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Copy observation text" data-action="copy-text" data-id="${esc(o.id)}" data-kind="obs">${iconSvg('copy')}</button>
+              <button class="btn-circle-utility" title="Copy observation text" aria-label="Copy observation text" data-action="copy-text" data-id="${esc(o.id)}" data-kind="obs">${iconSvg('copy')}</button>
             </div>
           </div>
           <div class="tile-content${clampable && !isExpanded ? ' clamped' : ''}">${esc(o.content)}</div>
@@ -2292,8 +2320,8 @@
           <div class="tile-footer-row">
             ${(l.tags || '').split(',').filter(Boolean).map(t => `<span class="pill-label" style="cursor:pointer" title="Filter by ${esc(t.trim())}" data-action="filter-concept" data-concept="${esc(t.trim())}">${esc(t.trim())}</span>`).join('')}
             <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Copy lesson text" data-action="copy-text" data-id="${esc(l.id)}" data-kind="les">${iconSvg('copy')}</button>
-              <button class="btn-circle-utility danger" title="Delete lesson" data-action="delete-lesson" data-id="${esc(l.id)}">${iconSvg('trash')}</button>
+              <button class="btn-circle-utility" title="Copy lesson text" aria-label="Copy lesson text" data-action="copy-text" data-id="${esc(l.id)}" data-kind="les">${iconSvg('copy')}</button>
+              <button class="btn-circle-utility danger" title="Delete lesson" aria-label="Delete lesson" data-action="delete-lesson" data-id="${esc(l.id)}">${iconSvg('trash')}</button>
             </div>
           </div>
         </div>`;
@@ -2324,7 +2352,7 @@
             ${s.pinned ? iconSvg('pin', 'color:var(--primary)') : ''}
             ${esc(s.label)}
           </div>
-          <button class="btn-circle-utility danger" title="Delete slot" data-action="delete-slot" data-label="${esc(s.label)}">${iconSvg('trash')}</button>
+          <button class="btn-circle-utility danger" title="Delete slot" aria-label="Delete slot" data-action="delete-slot" data-label="${esc(s.label)}">${iconSvg('trash')}</button>
         </div>
         ${s.description ? `<div class="slot-desc-text">${esc(s.description)}</div>` : ''}
         <textarea class="slot-editor-textarea" id="slot-editor-${esc(s.label)}" data-slot-label="${esc(s.label)}" rows="4">${esc(s.content || '')}</textarea>
@@ -2519,11 +2547,27 @@
     if (btn) switchTab(btn.dataset.tab, btn);
   });
 
+  function syncUrlState() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (currentTab && currentTab !== 'memories') params.set('tab', currentTab);
+      else params.delete('tab');
+      if (selectedProject) params.set('project', selectedProject);
+      else params.delete('project');
+      if (selectedType) params.set('type', selectedType);
+      else params.delete('type');
+      const qs = params.toString();
+      const nextUrl = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
+      window.history.replaceState(null, '', nextUrl);
+    } catch (_) {}
+  }
+
   q('projectFilter').addEventListener('change', () => {
     selectedProject = q('projectFilter').value;
     memoryLimit = 80;
     observationLimit = 100;
     lastDataJSON = '';
+    syncUrlState();
     loadData();
   });
 
@@ -2535,6 +2579,7 @@
     chip.classList.add('active');
     memoryLimit = 80;
     lastDataJSON = '';
+    syncUrlState();
     loadData();
   });
 
@@ -2689,7 +2734,29 @@
     updateNewButtonLabel();
     await checkStatus();
     await Promise.all([updateStats(), loadProjects()]);
-    await loadData();
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlProj = urlParams.get('project') || '';
+    if (urlProj && [...q('projectFilter').options].some(o => o.value === urlProj)) {
+      selectedProject = urlProj;
+      q('projectFilter').value = urlProj;
+    }
+    const urlType = urlParams.get('type') || '';
+    if (urlType) {
+      const chip = document.querySelector(`.type-filter-chip[data-type="${CSS.escape(urlType)}"]`);
+      if (chip) {
+        selectedType = urlType;
+        document.querySelectorAll('.type-filter-chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+      }
+    }
+    const urlTab = urlParams.get('tab') || 'memories';
+    const validTabs = ['memories', 'sessions', 'lessons', 'slots', 'observations', 'gain', 'graph'];
+    if (validTabs.includes(urlTab) && urlTab !== 'memories') {
+      switchTab(urlTab);
+    } else {
+      await loadData();
+    }
   }
 
   setInterval(pollRefresh, POLL_INTERVAL_MS);
