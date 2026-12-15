@@ -46,7 +46,7 @@ const HOOK_MIN_CONTENT_LEN = 80;
 // that failure->fix pair is worth remembering as a lesson, not just a memory.
 const FAILURE_PATTERN = /error|failed|exception|rejected|timeout|exit code [1-9]/i;
 const LESSON_RETRY_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
-const LOG_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const LOG_MAX_BYTES = parseInt(process.env.MEMCORE_LOG_MAX_BYTES || '', 10) || (5 * 1024 * 1024); // 5 MB
 
 let loggingInitialized = false;
 
@@ -72,23 +72,37 @@ function initLogging() {
     }
   } catch (_) {}
 
-  let logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
+  let logFd = null;
+  try {
+    logFd = fs.openSync(LOG_FILE, 'a');
+  } catch (_) {}
   const origErr = console.error;
   console.error = function (...args) {
-    const msg = args.map(a =>
-      a instanceof Error ? a.stack : (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))
-    ).join(' ');
+    const msg = args.map(a => {
+      if (a instanceof Error) return a.stack;
+      if (typeof a === 'object') {
+        try { return JSON.stringify(a, null, 2); } catch { return String(a); }
+      }
+      return String(a);
+    }).join(' ');
     const line = `[${new Date().toISOString()}] ${msg}\n`;
     currentLogSize += Buffer.byteLength(line, 'utf8');
     if (currentLogSize > LOG_MAX_BYTES) {
       try {
-        logStream.end();
+        if (logFd !== null) {
+          fs.closeSync(logFd);
+          logFd = null;
+        }
         fs.renameSync(LOG_FILE, LOG_FILE + '.1');
-        logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
         currentLogSize = Buffer.byteLength(line, 'utf8');
       } catch (_) {}
+      if (logFd === null) {
+        try { logFd = fs.openSync(LOG_FILE, 'a'); } catch (_) {}
+      }
     }
-    logStream.write(line);
+    if (logFd !== null) {
+      try { fs.writeSync(logFd, line); } catch (_) {}
+    }
     origErr.apply(console, args);
   };
 

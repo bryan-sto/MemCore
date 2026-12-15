@@ -65,7 +65,12 @@ function processPayload(raw) {
 
   if (raw && raw.trim()) {
     try {
-      payload = JSON.parse(raw.trim());
+      const parsed = JSON.parse(raw.trim());
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        payload = parsed;
+      } else if (parsed !== null) {
+        payload = { event: 'Manual', content: raw.trim() };
+      }
     } catch (_) {
       payload = { event: 'Manual', content: raw.trim() };
     }

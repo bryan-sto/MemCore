@@ -136,7 +136,10 @@ async function getEmbedding(text) {
         env.backends.onnx.wasm.simd = true;
 
         return await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { device: 'wasm' });
-      })();
+      })().catch((err) => {
+        pipelinePromise = null;
+        throw err;
+      });
     }
     pipelineInstance = await pipelinePromise;
     const output = await pipelineInstance(text, { pooling: 'mean', normalize: true });

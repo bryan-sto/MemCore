@@ -51,6 +51,12 @@ const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
 const IMPORT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
+/** Parse a positive integer query parameter, returning fallback on NaN or <= 0. */
+function parsePositiveInt(raw, fallback) {
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
 /** Check whether an HTTP Origin header is allowed (null or loopback). */
 function isAllowedOrigin(origin) {
   return origin === 'null' || (typeof origin === 'string' && LOOPBACK_ORIGIN_RE.test(origin));
@@ -60,6 +66,7 @@ function isAllowedOrigin(origin) {
 function isProtectedRoute(pathName, method) {
   if (pathName === '/agentmemory/export' && method === 'GET') return true;
   if (pathName === '/agentmemory/import' && method === 'POST') return true;
+  if (pathName === '/agentmemory/mcp-call' && method === 'POST') return true;
   if (pathName === '/agentmemory/command/logs' && method === 'DELETE') return true;
   if ((pathName === '/agentmemory/consolidate' || pathName === '/agentmemory/vacuum') && method === 'POST') return true;
   if (method === 'DELETE' && (
@@ -175,7 +182,7 @@ async function routeHttpRequest(url, method, body, sendJson) {
 
   // GET /agentmemory/memories
   if (pathName === '/agentmemory/memories' && method === 'GET') {
-    const lim = parseInt(parsedUrl.searchParams.get('limit') || '100', 10);
+    const lim = parsePositiveInt(parsedUrl.searchParams.get('limit'), 100);
     const offset = Math.max(0, parseInt(parsedUrl.searchParams.get('offset') || '0', 10) || 0);
     const typeParam = parsedUrl.searchParams.get('type') || '';
     const cols = 'id, session_id, content, type, concepts, files, project, timestamp, confidence, source, last_referenced_at, (embedding IS NOT NULL) AS has_embedding';
@@ -249,7 +256,7 @@ async function routeHttpRequest(url, method, body, sendJson) {
 
   // GET /agentmemory/observations
   if (pathName === '/agentmemory/observations' && method === 'GET') {
-    const lim = parseInt(parsedUrl.searchParams.get('limit') || '100', 10);
+    const lim = parsePositiveInt(parsedUrl.searchParams.get('limit'), 100);
     const offset = Math.max(0, parseInt(parsedUrl.searchParams.get('offset') || '0', 10) || 0);
     const list = projectParam
       ? prepare('SELECT o.* FROM observations o JOIN sessions s ON s.id = o.session_id WHERE s.project = ? ORDER BY o.timestamp DESC LIMIT ? OFFSET ?').all(projectParam, lim, offset)
@@ -342,7 +349,7 @@ async function routeHttpRequest(url, method, body, sendJson) {
   // GET|POST /agentmemory/mine-failures
   if (pathName === '/agentmemory/mine-failures') {
     const projParam = parsedUrl.searchParams.get('project') || body.project || '';
-    const limParam = parseInt(parsedUrl.searchParams.get('limit') || body.limit || '10', 10);
+    const limParam = parsePositiveInt(parsedUrl.searchParams.get('limit') || body.limit, 10);
     sendJson(200, mineFailures(projParam, limParam));
     return;
   }
@@ -446,7 +453,7 @@ async function routeHttpRequest(url, method, body, sendJson) {
 
   // GET /agentmemory/concepts - inspect the concept graph
   if (pathName === '/agentmemory/concepts' && method === 'GET') {
-    const lim = parseInt(parsedUrl.searchParams.get('limit') || '50', 10);
+    const lim = parsePositiveInt(parsedUrl.searchParams.get('limit'), 50);
     const list = projectParam
       ? prepare('SELECT * FROM concept_edges WHERE project = ? ORDER BY weight DESC LIMIT ?').all(projectParam, lim)
       : prepare('SELECT * FROM concept_edges ORDER BY weight DESC LIMIT ?').all(lim);
@@ -512,7 +519,7 @@ async function routeHttpRequest(url, method, body, sendJson) {
 
   // GET /agentmemory/command/history
   if (pathName === '/agentmemory/command/history' && method === 'GET') {
-    const hours = parseInt(parsedUrl.searchParams.get('hours') || '24', 10);
+    const hours = parsePositiveInt(parsedUrl.searchParams.get('hours'), 24);
     const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
     const rows = prepare('SELECT * FROM command_logs WHERE timestamp >= ? ORDER BY timestamp DESC').all(cutoff);
     sendJson(200, { commands: rows });
@@ -538,7 +545,13 @@ function createHttpServer() {
       res.end(JSON.stringify(obj));
     };
 
-    const parsedUrl = new URL(req.url, 'http://localhost');
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url, 'http://localhost');
+    } catch {
+      sendJson(400, { error: 'Invalid URL' });
+      return;
+    }
 
     // Static dashboard
     if (req.method === 'GET' && ['/', '/viewer', '/viewer/'].includes(parsedUrl.pathname)) {
@@ -567,30 +580,33 @@ function createHttpServer() {
     }
 
     const maxBodyBytes = parsedUrl.pathname === '/agentmemory/import' ? IMPORT_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
-    let rawBody = '';
+    const chunks = [];
     let bodyBytes = 0;
     let bodyTooLarge = false;
 
     req.on('data', chunk => {
       if (bodyTooLarge) return;
-      bodyBytes += Buffer.byteLength(chunk);
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bodyBytes += buf.length;
       if (bodyBytes > maxBodyBytes) {
         bodyTooLarge = true;
-        rawBody = '';
+        chunks.length = 0;
         res.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' });
         res.end(JSON.stringify({ error: 'Request body too large' }), () => {
           if (!req.destroyed) req.destroy();
         });
         return;
       }
-      rawBody += chunk;
+      chunks.push(buf);
     });
     req.on('end', async () => {
       if (bodyTooLarge) return;
+      const rawBody = chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : '';
       let body = {};
       if (rawBody) {
         try { body = JSON.parse(rawBody); }
         catch { sendJson(400, { error: 'Invalid JSON body' }); return; }
+        if (body === null || typeof body !== 'object') body = {};
       }
       try { await routeHttpRequest(req.url, req.method, body, sendJson); }
       catch (err) {

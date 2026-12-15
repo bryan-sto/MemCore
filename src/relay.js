@@ -33,9 +33,9 @@ async function relayHttpRequest(options, payload, timeoutMs) {
     let statusCode = 200;
     const r = http.request(options, (res) => {
       statusCode = res.statusCode || 200;
-      let d = '';
-      res.on('data', c => { d += c; });
-      res.on('end', () => resolve({ statusCode, body: d }));
+      const chunks = [];
+      res.on('data', c => { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
+      res.on('end', () => resolve({ statusCode, body: Buffer.concat(chunks).toString('utf8') }));
       res.on('error', reject);
     });
     r.on('error', reject);
@@ -123,6 +123,10 @@ async function runMcpRelayMode() {
       if (method === 'tools/call') {
         const { name, arguments: args } = params || {};
         const payload = JSON.stringify({ name, arguments: args || {} });
+        const headers = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) };
+        if (process.env.MEMCORE_API_KEY) {
+          headers.Authorization = `Bearer ${process.env.MEMCORE_API_KEY}`;
+        }
         try {
           const { statusCode, body } = await relayHttpRequest(
             {
@@ -130,7 +134,7 @@ async function runMcpRelayMode() {
               port: PORT,
               path: '/agentmemory/mcp-call',
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+              headers,
             },
             payload,
             15000
