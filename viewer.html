@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MemCore Dashboard</title>
   <meta name="description" content="MemCore local hybrid memory server dashboard for AI coding agents." />
-  <meta name="theme-color" id="themeColorMeta" content="#13161b" />
+  <meta name="theme-color" id="themeColorMeta" content="#000000" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23000000'/%3E%3Cpath d='M50 20 L80 35 L80 65 L50 80 L20 65 L20 35 Z' fill='none' stroke='%232997ff' stroke-width='8' stroke-linejoin='round'/%3E%3Cpath d='M50 20 L50 80 M20 35 L50 50 L80 35' fill='none' stroke='%232997ff' stroke-width='8' stroke-linejoin='round'/%3E%3C/svg%3E">
   <style>
     *, *::before, *::after {
@@ -59,22 +59,22 @@
     html.dark-theme,
     body.dark-theme {
       color-scheme: dark;
-      --ink: #eef0f4;
-      --body: #eef0f4;
-      --body-muted: #8b93a1;
-      --canvas: #161a20;
-      --canvas-parchment: #0f1216;
-      --surface-pearl: #1d222a;
+      --ink: #f5f5f7;
+      --body: #f5f5f7;
+      --body-muted: #8e8e93;
+      --canvas: #000000;
+      --canvas-parchment: #000000;
+      --surface-pearl: #0a0a0c;
       --surface-chip-translucent: rgba(255, 255, 255, 0.14);
-      --hairline: #272d37;
-      --divider-soft: #20252e;
-      --primary: #60a5fa;
-      --primary-focus: #93c5fd;
+      --hairline: #1f1f22;
+      --divider-soft: #161618;
+      --primary: #3b82f6;
+      --primary-focus: #60a5fa;
       --danger: #f87171;
       --danger-bg: rgba(248, 113, 113, 0.14);
       --success: #34d399;
-      --topbar-bg: #080a0d;
-      --sidebar-bg: #0c0e12;
+      --topbar-bg: #000000;
+      --sidebar-bg: #000000;
     }
 
     html, body {
@@ -403,6 +403,10 @@
       border-color: var(--hairline);
       border-left-color: var(--primary);
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    html.dark-theme .nav-tab-chip.active {
+      background: #0d0d10;
     }
 
     .nav-tab-left {
@@ -909,6 +913,7 @@
       display: flex;
       flex-direction: column;
       gap: var(--space-md);
+      flex-shrink: 0;
     }
 
     .form-section-title {
@@ -1005,11 +1010,13 @@
       gap: var(--space-md);
     }
 
-    /* ─── Pagination / Empty / Toast ────────────────────────────────────── */
-    .load-more-wrap {
-      display: flex;
-      justify-content: center;
-      padding: 6px 0;
+    /* ─── Feed Limit / Empty / Toast ────────────────────────────────────── */
+    .feed-limit-note {
+      text-align: center;
+      font-size: 12px;
+      color: var(--body-muted);
+      padding: 8px 0 4px;
+      flex-shrink: 0;
     }
 
     .empty-state-card {
@@ -1050,7 +1057,7 @@
       border-radius: var(--rounded-md);
       font-size: 13px;
       font-weight: 600;
-      background: #1d1d1f;
+      background: #0a0a0c;
       border: 1px solid rgba(255, 255, 255, 0.16);
       color: #ffffff;
       transform: translateY(12px);
@@ -1108,6 +1115,7 @@
       border: 1px solid var(--hairline);
       border-radius: 10px;
       overflow: hidden;
+      flex-shrink: 0;
     }
 
     .ledger-sheet .card-tile {
@@ -1208,6 +1216,7 @@
       border: 1px solid var(--hairline);
       border-radius: 10px;
       overflow: hidden;
+      flex-shrink: 0;
     }
 
     .metric-cell {
@@ -1525,8 +1534,8 @@
   let currentTab = 'memories';
   let selectedProject = '';
   let selectedType = '';
-  let memoryLimit = 80;
-  let observationLimit = 100;
+  const PAGE_MEMORY_LIMIT = 200;
+  const PAGE_OBSERVATION_LIMIT = 200;
   let searchDebounceTimer = null;
   let showNewForm = false;
   let isOnline = false;
@@ -1538,12 +1547,12 @@
   let renderGraphFrame = null;
 
   function applyTheme() {
-    const isDark = localStorage.getItem('theme') === 'dark' ||
-      (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const stored = localStorage.getItem('theme');
+    const isDark = stored ? stored === 'dark' : true;
     document.documentElement.classList.toggle('dark-theme', isDark);
     document.body.classList.toggle('dark-theme', isDark);
     const meta = q('themeColorMeta');
-    if (meta) meta.setAttribute('content', isDark ? '#080a0d' : '#13161b');
+    if (meta) meta.setAttribute('content', isDark ? '#000000' : '#13161b');
     const toggleBtn = q('btnThemeToggle');
     if (toggleBtn) {
       toggleBtn.innerHTML = isDark
@@ -1742,6 +1751,7 @@
     lastDataJSON = '';
     dirtySlots.clear();
     q('searchInput').value = '';
+    q('cardBody').scrollTop = 0;
     const targetBtn = el || document.querySelector(`.nav-tab-chip[data-tab="${tab}"]`);
     document.querySelectorAll('.nav-tab-chip').forEach(n => n.classList.remove('active'));
     if (targetBtn) targetBtn.classList.add('active');
@@ -2241,8 +2251,8 @@
         ctx.stroke();
       });
 
-      const nodeFill = isDark ? '#2c2c2e' : '#ffffff';
-      const nodeStroke = isDark ? '#48484a' : '#d2d2d7';
+      const nodeFill = isDark ? '#0a0a0c' : '#ffffff';
+      const nodeStroke = isDark ? '#2a2a2e' : '#d2d2d7';
       const labelFill = isDark ? '#f5f5f7' : '#1d1d1f';
 
       nodes.forEach(n => {
@@ -2359,7 +2369,7 @@
   }
 
   // ─── Render: Memories, Observations, Sessions, Lessons, Slots ─────────
-  function renderMemories(items, hasMore) {
+  function renderMemories(items, isCapped) {
     if (!items.length) {
       return `<div class="empty-state-card">${iconSvg('brain', 'font-size:32px')}<p>No memories found matching the filter.</p></div>`;
     }
@@ -2415,8 +2425,8 @@
           </div>
         </div>`;
     }).join('');
-    const moreBtn = hasMore ? `<div class="load-more-wrap"><button class="btn-pill ghost" data-action="load-more-memories">Load more memories</button></div>` : '';
-    return `<div class="ledger-sheet">${cards}</div>` + moreBtn;
+    const limitNote = isCapped ? `<div class="feed-limit-note">Showing latest ${items.length} memories. Use search or filters to narrow.</div>` : '';
+    return `<div class="ledger-sheet">${cards}</div>` + limitNote;
   }
 
   function openEditMemory(id) {
@@ -2483,7 +2493,7 @@
     }
   }
 
-  function renderObservations(items, hasMore) {
+  function renderObservations(items, isCapped) {
     if (!items.length) {
       return `<div class="empty-state-card">${iconSvg('list', 'font-size:32px')}<p>No observations found.</p></div>`;
     }
@@ -2515,8 +2525,8 @@
           </div>
         </div>`;
     }).join('');
-    const moreBtn = hasMore ? `<div class="load-more-wrap"><button class="btn-pill ghost" data-action="load-more-observations">Load more observations</button></div>` : '';
-    return `<div class="ledger-sheet">${cards}</div>` + moreBtn;
+    const limitNote = isCapped ? `<div class="feed-limit-note">Showing latest ${items.length} observations. Use search or project filter to narrow.</div>` : '';
+    return `<div class="ledger-sheet">${cards}</div>` + limitNote;
   }
 
   function renderSessions(items) {
@@ -2674,29 +2684,29 @@
           items = await api('/agentmemory/smart-search', { method: 'POST', body: JSON.stringify({ query: search, limit: 50, project }) });
           if (selectedType) items = items.filter(m => m.type === selectedType);
         } else {
-          const params = new URLSearchParams({ limit: String(memoryLimit) });
+          const params = new URLSearchParams({ limit: String(PAGE_MEMORY_LIMIT) });
           if (project) params.set('project', project);
           if (selectedType) params.set('type', selectedType);
           items = await api(`/agentmemory/memories?${params.toString()}`);
         }
-        dataJSON = JSON.stringify({ items, showNewForm, selectedType, memoryLimit });
+        dataJSON = JSON.stringify({ items, showNewForm, selectedType });
         if (lastDataJSON === dataJSON) { updateTimeAgos(); return; }
         lastDataJSON = dataJSON;
-        const hasMore = !search && items.length >= memoryLimit;
-        html = (showNewForm ? renderNewMemoryForm() : '') + renderMemories(items, hasMore);
+        const isCapped = !search && items.length >= PAGE_MEMORY_LIMIT;
+        html = (showNewForm ? renderNewMemoryForm() : '') + renderMemories(items, isCapped);
       } else if (currentTab === 'observations') {
-        const params = new URLSearchParams({ limit: String(observationLimit) });
+        const params = new URLSearchParams({ limit: String(PAGE_OBSERVATION_LIMIT) });
         if (project) params.set('project', project);
         items = await api(`/agentmemory/observations?${params.toString()}`);
         if (search) {
           const sq = search.toLowerCase();
           items = items.filter(o => o.content?.toLowerCase().includes(sq));
         }
-        dataJSON = JSON.stringify({ items, observationLimit });
+        dataJSON = JSON.stringify({ items });
         if (lastDataJSON === dataJSON) { updateTimeAgos(); return; }
         lastDataJSON = dataJSON;
-        const hasMore = !search && items.length >= observationLimit;
-        html = renderObservations(items, hasMore);
+        const isCapped = !search && items.length >= PAGE_OBSERVATION_LIMIT;
+        html = renderObservations(items, isCapped);
       } else if (currentTab === 'sessions') {
         items = await api('/agentmemory/sessions');
         if (project) items = items.filter(s => s.project === project);
@@ -2736,7 +2746,9 @@
         setTimeout(() => drawConceptGraph(items), 40);
       }
 
+      const prevScrollTop = container.scrollTop;
       container.innerHTML = html;
+      if (prevScrollTop > 0) container.scrollTop = prevScrollTop;
       updateTimeAgos();
     } catch (e) {
       lastDataJSON = '';
@@ -2826,9 +2838,8 @@
 
   q('projectFilter').addEventListener('change', () => {
     selectedProject = q('projectFilter').value;
-    memoryLimit = 80;
-    observationLimit = 100;
     lastDataJSON = '';
+    q('cardBody').scrollTop = 0;
     syncUrlState();
     loadData();
   });
@@ -2839,8 +2850,8 @@
     selectedType = chip.dataset.type || '';
     document.querySelectorAll('.type-filter-chip').forEach(c => c.classList.remove('active'));
     chip.classList.add('active');
-    memoryLimit = 80;
     lastDataJSON = '';
+    q('cardBody').scrollTop = 0;
     syncUrlState();
     loadData();
   });
@@ -2849,6 +2860,7 @@
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
       lastDataJSON = '';
+      q('cardBody').scrollTop = 0;
       loadData();
     }, 280);
   });
@@ -2911,8 +2923,6 @@
       case 'submit-new-lesson': submitNewLesson(); break;
       case 'submit-new-slot': submitNewSlot(); break;
       case 'clear-command-logs': clearCommandLogs(); break;
-      case 'load-more-memories': memoryLimit += 80; lastDataJSON = ''; loadData(); break;
-      case 'load-more-observations': observationLimit += 100; lastDataJSON = ''; loadData(); break;
       case 'toggle-expand':
         if (expandedIds.has(key)) expandedIds.delete(key);
         else expandedIds.add(key);
