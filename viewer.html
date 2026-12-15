@@ -126,6 +126,7 @@
 
     .btn-sidebar-toggle {
       display: none;
+      flex-shrink: 0;
       width: 32px;
       height: 32px;
       border-radius: var(--rounded-sm);
@@ -1018,6 +1019,14 @@
       border-radius: 999px;
     }
 
+    .cmd-cell-clamp {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      max-width: 520px;
+    }
+
     /* ─── Responsive Breakpoint (IDE Split Panes / Mobile) ─────────────── */
     @media (max-width: 900px) {
       .btn-sidebar-toggle {
@@ -1042,8 +1051,34 @@
         padding: var(--space-md);
       }
 
+      .btn-pill-utility {
+        padding: 6px 8px;
+      }
+
       .btn-pill-utility .btn-label {
         display: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .top-bar {
+        padding: 0 10px;
+        gap: 6px;
+      }
+      .logo-version {
+        display: none;
+      }
+      .status-badge {
+        padding: 5px;
+      }
+      .status-badge #statusText {
+        display: none;
+      }
+      .nav-actions {
+        gap: 4px;
+      }
+      .btn-pill-utility {
+        padding: 5px 7px;
       }
     }
   </style>
@@ -1128,6 +1163,7 @@
           <button class="type-filter-chip" data-type="arch">arch</button>
           <button class="type-filter-chip" data-type="convention">convention</button>
           <button class="type-filter-chip" data-type="env">env</button>
+          <button class="type-filter-chip" data-type="session_summary">summary</button>
         </div>
       </div>
     </aside>
@@ -1466,6 +1502,11 @@
     }[tab] || tab;
 
     q('searchBarWrap').style.display = ['memories', 'lessons', 'observations'].includes(tab) ? '' : 'none';
+    q('searchInput').placeholder = {
+      memories: 'Search memories via hybrid FTS5 + vector...',
+      lessons: 'Search lessons by content, context, or tags...',
+      observations: 'Filter observations...',
+    }[tab] || 'Search...';
     q('typeFilterSection').style.display = tab === 'memories' ? '' : 'none';
     updateNewButtonLabel();
     loadData();
@@ -1682,7 +1723,7 @@
       : logs.map(l => `
         <tr>
           <td style="font-size:12px;color:var(--body-muted);white-space:nowrap">${fmtDate(l.timestamp)}</td>
-          <td style="font-size:12px;font-family:var(--font-mono);word-break:break-word;color:var(--ink)">${esc(l.command)}</td>
+          <td style="font-size:12px;font-family:var(--font-mono);word-break:break-word;color:var(--ink)"><div class="cmd-cell-clamp" title="${esc(l.command)}">${esc(l.command)}</div></td>
           <td style="font-size:12px;font-family:var(--font-mono);text-align:right;white-space:nowrap">
             <span style="color:var(--body-muted)">${l.output_t.toLocaleString()}</span> /
             <span style="color:var(--success);font-weight:600">-${l.saved_t.toLocaleString()}</span>
@@ -1837,12 +1878,31 @@
 
     const nodes = Object.values(nodesMap);
     nodes.forEach(n => {
-      n.x = width / 2 + (Math.random() - 0.5) * 150;
-      n.y = height / 2 + (Math.random() - 0.5) * 150;
+      n.x = width / 2 + (Math.random() - 0.5) * Math.min(150, width * 0.4);
+      n.y = height / 2 + (Math.random() - 0.5) * Math.min(150, height * 0.4);
       n.vx = 0;
       n.vy = 0;
       n.radius = 8 + Math.min(18, Math.sqrt(n.weight) * 3);
+      n.fontSize = Math.max(11, Math.min(13, 10 + Math.sqrt(n.weight) * 0.9));
+      ctx.font = `600 ${n.fontSize}px ${GRAPH_FONT_STACK}`;
+      const tw = ctx.measureText(n.name).width;
+      n.pillW = Math.max(44, tw + 18);
+      n.pillH = Math.max(26, n.fontSize + 14);
+      n.halfW = n.pillW / 2;
+      n.halfH = n.pillH / 2;
     });
+
+    function clampNodes() {
+      if (!width || !height) return;
+      nodes.forEach(n => {
+        const padX = Math.min(n.halfW + 8, width / 2);
+        const padY = Math.min(n.halfH + 8, height / 2);
+        if (n.x < padX) { n.x = padX; n.vx = -n.vx * 0.3; }
+        if (n.x > width - padX) { n.x = width - padX; n.vx = -n.vx * 0.3; }
+        if (n.y < padY) { n.y = padY; n.vy = -n.vy * 0.3; }
+        if (n.y > height - padY) { n.y = height - padY; n.vy = -n.vy * 0.3; }
+      });
+    }
 
     const links = edges.map(e => ({
       source: nodes.find(n => n.name === e.concept_a),
@@ -1860,15 +1920,15 @@
       return { x: e.clientX - cRect.left, y: e.clientY - cRect.top };
     }
 
+    const hitNode = (n, pos) => Math.abs(pos.x - n.x) <= n.halfW + 4 && Math.abs(pos.y - n.y) <= n.halfH + 4;
+
     canvas.onmousedown = (e) => {
       const pos = getMousePos(e);
       clickStartX = pos.x;
       clickStartY = pos.y;
       clickedNode = null;
       for (const n of nodes) {
-        const dx = n.x - pos.x;
-        const dy = n.y - pos.y;
-        if (dx * dx + dy * dy < n.radius * n.radius * 2) {
+        if (hitNode(n, pos)) {
           dragNode = n;
           clickedNode = n;
           if (!simulationActive) simulationActive = requestAnimationFrame(tick);
@@ -1887,11 +1947,7 @@
         dragNode.vx = 0;
         dragNode.vy = 0;
       } else {
-        const hovering = nodes.some(n => {
-          const dx = n.x - pos.x;
-          const dy = n.y - pos.y;
-          return dx * dx + dy * dy < n.radius * n.radius * 2;
-        });
+        const hovering = nodes.some(n => hitNode(n, pos));
         canvas.style.cursor = hovering ? 'pointer' : 'default';
       }
     };
@@ -1932,7 +1988,11 @@
         ctx.shadowOffsetY = 2;
 
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius, 0, 2 * Math.PI);
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(n.x - n.halfW, n.y - n.halfH, n.pillW, n.pillH, n.halfH);
+        } else {
+          ctx.rect(n.x - n.halfW, n.y - n.halfH, n.pillW, n.pillH);
+        }
         ctx.fillStyle = n === dragNode ? '#2997ff' : nodeFill;
         ctx.fill();
 
@@ -1941,8 +2001,8 @@
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        ctx.fillStyle = labelFill;
-        ctx.font = `600 ${Math.max(10, Math.min(14, 10 + n.radius * 0.15))}px ${GRAPH_FONT_STACK}`;
+        ctx.fillStyle = n === dragNode ? '#ffffff' : labelFill;
+        ctx.font = `600 ${n.fontSize}px ${GRAPH_FONT_STACK}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(n.name, n.x, n.y);
@@ -1951,12 +2011,14 @@
 
     renderGraphFrame = () => {
       syncCanvasSize();
+      clampNodes();
       drawFrame();
     };
 
     if (typeof ResizeObserver !== 'undefined') {
       graphResizeObserver = new ResizeObserver(() => {
         syncCanvasSize();
+        clampNodes();
         drawFrame();
       });
       graphResizeObserver.observe(canvas);
@@ -2015,12 +2077,9 @@
         }
         n.x += n.vx;
         n.y += n.vy;
-        if (n.x <= n.radius) { n.x = n.radius; n.vx = -n.vx * 0.3; }
-        if (n.x >= width - n.radius) { n.x = width - n.radius; n.vx = -n.vx * 0.3; }
-        if (n.y <= n.radius) { n.y = n.radius; n.vy = -n.vy * 0.3; }
-        if (n.y >= height - n.radius) { n.y = height - n.radius; n.vy = -n.vy * 0.3; }
         totalKineticEnergy += n.vx * n.vx + n.vy * n.vy;
       });
+      clampNodes();
 
       drawFrame();
 
@@ -2187,7 +2246,7 @@
           </div>
           <div class="timeline-node-meta">
             <span>${iconSvg('clock')} started ${fmtDate(s.started_at)}</span>
-            ${s.ended_at ? `<span>ended <span class="time-ago" data-timestamp="${esc(s.ended_at)}">${fmtAgo(s.ended_at)}</span></span>` : `<span>running for <span class="time-ago" data-timestamp="${esc(s.started_at)}">${fmtAgo(s.started_at)}</span></span>`}
+            ${s.ended_at ? `<span>ended <span class="time-ago" data-timestamp="${esc(s.ended_at)}">${fmtAgo(s.ended_at)}</span></span>` : `<span>active (<span class="time-ago" data-timestamp="${esc(s.started_at)}">${fmtAgo(s.started_at)}</span>)</span>`}
             <span style="font-family:var(--font-mono)">id: ${esc((s.id || '').slice(0, 16))}...</span>
             <span>${iconSvg('folder')} ${esc(s.cwd)}</span>
           </div>
