@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MemCore Dashboard</title>
   <meta name="description" content="MemCore local hybrid memory server dashboard for AI coding agents." />
-  <meta name="theme-color" id="themeColorMeta" content="#f5f5f7" />
+  <meta name="theme-color" id="themeColorMeta" content="#13161b" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23000000'/%3E%3Cpath d='M50 20 L80 35 L80 65 L50 80 L20 65 L20 35 Z' fill='none' stroke='%232997ff' stroke-width='8' stroke-linejoin='round'/%3E%3Cpath d='M50 20 L50 80 M20 35 L50 50 L80 35' fill='none' stroke='%232997ff' stroke-width='8' stroke-linejoin='round'/%3E%3C/svg%3E">
   <style>
     *, *::before, *::after {
@@ -16,25 +16,25 @@
 
     :root {
       color-scheme: light;
-      --primary: #0066cc;
-      --primary-focus: #0071e3;
-      --primary-on-dark: #2997ff;
-      --ink: #1d1d1f;
-      --body: #1d1d1f;
-      --body-muted: #6e6e73;
+      --primary: #2563eb;
+      --primary-focus: #1d4ed8;
+      --primary-on-dark: #60a5fa;
+      --ink: #14171d;
+      --body: #14171d;
+      --body-muted: #5a606c;
       --canvas: #ffffff;
-      --canvas-parchment: #f5f5f7;
-      --surface-pearl: #fafafc;
+      --canvas-parchment: #f3f2ee;
+      --surface-pearl: #f8f7f4;
       --surface-chip-translucent: rgba(120, 120, 128, 0.25);
       --on-primary: #ffffff;
       --on-dark: #ffffff;
-      --hairline: #d2d2d7;
-      --divider-soft: rgba(0, 0, 0, 0.05);
-      --danger: #d92b20;
-      --danger-bg: rgba(217, 43, 32, 0.09);
-      --success: #168748;
-      --topbar-bg: rgba(255, 255, 255, 0.85);
-      --sidebar-bg: #fbfbfd;
+      --hairline: #d9d8d0;
+      --divider-soft: #ebeae4;
+      --danger: #dc2626;
+      --danger-bg: rgba(220, 38, 38, 0.09);
+      --success: #0d9488;
+      --topbar-bg: #13161b;
+      --sidebar-bg: #eae9e3;
 
       --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
       --font-text: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
@@ -48,10 +48,10 @@
       --space-xl: 32px;
       --space-section: 64px;
 
-      --rounded-xs: 6px;
-      --rounded-sm: 8px;
-      --rounded-md: 11px;
-      --rounded-lg: 16px;
+      --rounded-xs: 5px;
+      --rounded-sm: 7px;
+      --rounded-md: 10px;
+      --rounded-lg: 12px;
       --rounded-pill: 9999px;
       --rounded-full: 9999px;
     }
@@ -59,22 +59,22 @@
     html.dark-theme,
     body.dark-theme {
       color-scheme: dark;
-      --ink: #f5f5f7;
-      --body: #f5f5f7;
-      --body-muted: #98989d;
-      --canvas: #1c1c1e;
-      --canvas-parchment: #111113;
-      --surface-pearl: #2c2c2e;
+      --ink: #eef0f4;
+      --body: #eef0f4;
+      --body-muted: #8b93a1;
+      --canvas: #161a20;
+      --canvas-parchment: #0f1216;
+      --surface-pearl: #1d222a;
       --surface-chip-translucent: rgba(255, 255, 255, 0.14);
-      --hairline: #38383a;
-      --divider-soft: rgba(255, 255, 255, 0.06);
-      --primary: #2997ff;
-      --primary-focus: #54a9ff;
-      --danger: #ff453a;
-      --danger-bg: rgba(255, 69, 58, 0.14);
-      --success: #30d158;
-      --topbar-bg: rgba(28, 28, 30, 0.88);
-      --sidebar-bg: #161618;
+      --hairline: #272d37;
+      --divider-soft: #20252e;
+      --primary: #60a5fa;
+      --primary-focus: #93c5fd;
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.14);
+      --success: #34d399;
+      --topbar-bg: #080a0d;
+      --sidebar-bg: #0c0e12;
     }
 
     html, body {
@@ -109,12 +109,12 @@
       flex-shrink: 0;
     }
 
-    /* ─── Unified Single Top Bar ────────────────────────────────────────── */
+    /* ─── Matte-Obsidian Top Instrument Strip ───────────────────────────── */
     .top-bar {
-      height: 52px;
+      height: 44px;
       background: var(--topbar-bg);
-      backdrop-filter: saturate(180%) blur(18px);
-      border-bottom: 1px solid var(--hairline);
+      color: #f3f4f6;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -135,16 +135,16 @@
     .btn-sidebar-toggle {
       display: none;
       flex-shrink: 0;
-      width: 32px;
-      height: 32px;
-      border-radius: var(--rounded-sm);
-      border: 1px solid var(--hairline);
-      background: var(--canvas);
-      color: var(--ink);
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.07);
+      color: #f8fafc;
       cursor: pointer;
       align-items: center;
       justify-content: center;
-      font-size: 16px;
+      font-size: 15px;
     }
 
     .logo-area {
@@ -152,21 +152,22 @@
       align-items: center;
       gap: var(--space-xs);
       font-family: var(--font-display);
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
-      color: var(--ink);
+      letter-spacing: -0.01em;
+      color: #f8fafc;
       white-space: nowrap;
     }
 
     .logo-icon {
-      color: var(--primary);
-      font-size: 17px;
+      color: #60a5fa;
+      font-size: 16px;
       display: inline-flex;
     }
 
     .logo-version {
       font-size: 11px;
-      color: var(--body-muted);
+      color: #94a3b8;
       font-weight: 500;
       font-family: var(--font-mono);
     }
@@ -183,21 +184,33 @@
       font-size: 12px;
       font-weight: 500;
       border: 1px solid var(--hairline);
-      border-radius: var(--rounded-pill);
+      border-radius: var(--rounded-sm);
       background: var(--canvas);
       color: var(--ink);
-      padding: 6px 12px;
+      padding: 5px 10px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
       white-space: nowrap;
     }
 
     .btn-pill-utility:hover {
       background: var(--surface-pearl);
       border-color: var(--body-muted);
+    }
+
+    .top-bar .btn-pill-utility {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.12);
+      color: #e2e8f0;
+      border-radius: 6px;
+    }
+
+    .top-bar .btn-pill-utility:hover {
+      background: rgba(255, 255, 255, 0.13);
+      border-color: rgba(255, 255, 255, 0.24);
     }
 
     .btn-pill-utility:active {
@@ -209,18 +222,23 @@
       color: var(--success);
     }
 
+    .top-bar .btn-pill-utility.active-key {
+      border-color: #34d399;
+      color: #34d399;
+    }
+
     .btn-pill {
       font-family: var(--font-text);
       font-size: 13px;
-      font-weight: 500;
+      font-weight: 600;
       border: none;
-      border-radius: var(--rounded-pill);
-      padding: 8px 16px;
+      border-radius: var(--rounded-sm);
+      padding: 8px 14px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      transition: background 0.15s ease, transform 0.1s ease;
+      transition: background-color 0.15s ease, transform 0.1s ease;
       user-select: none;
       white-space: nowrap;
     }
@@ -241,11 +259,12 @@
     .btn-pill.ghost {
       background: var(--canvas);
       color: var(--primary);
-      border: 1px solid var(--primary);
+      border: 1px solid var(--hairline);
     }
 
     .btn-pill.ghost:hover {
-      background: rgba(0, 102, 204, 0.06);
+      border-color: var(--primary);
+      background: var(--surface-pearl);
     }
 
     .status-badge {
@@ -254,7 +273,7 @@
       gap: 6px;
       font-size: 11px;
       font-weight: 600;
-      padding: 4px 10px;
+      padding: 3px 9px;
       border-radius: var(--rounded-pill);
       border: 1px solid transparent;
       user-select: none;
@@ -263,14 +282,26 @@
 
     .status-badge.online {
       color: var(--success);
-      border-color: rgba(22, 135, 72, 0.25);
-      background: rgba(22, 135, 72, 0.08);
+      border-color: rgba(13, 148, 136, 0.25);
+      background: rgba(13, 148, 136, 0.08);
+    }
+
+    .top-bar .status-badge.online {
+      color: #34d399;
+      border-color: rgba(52, 211, 153, 0.28);
+      background: rgba(52, 211, 153, 0.12);
     }
 
     .status-badge.offline {
       color: var(--danger);
-      border-color: rgba(217, 43, 32, 0.25);
-      background: rgba(217, 43, 32, 0.08);
+      border-color: rgba(220, 38, 38, 0.25);
+      background: rgba(220, 38, 38, 0.08);
+    }
+
+    .top-bar .status-badge.offline {
+      color: #f87171;
+      border-color: rgba(248, 113, 113, 0.28);
+      background: rgba(248, 113, 113, 0.12);
     }
 
     .status-dot {
@@ -289,7 +320,7 @@
     /* ─── Layout Chassis ────────────────────────────────────────────────── */
     .layout-container {
       display: flex;
-      height: calc(100% - 52px);
+      height: calc(100% - 44px);
       overflow: hidden;
       width: 100%;
       position: relative;
@@ -298,7 +329,7 @@
     .sidebar-backdrop {
       display: none;
       position: fixed;
-      inset: 52px 0 0 0;
+      inset: 44px 0 0 0;
       background: rgba(0, 0, 0, 0.35);
       z-index: 95;
     }
@@ -309,13 +340,13 @@
 
     /* ─── Sidebar Navigation & Filters ──────────────────────────────────── */
     .sidebar {
-      width: 256px;
+      width: 232px;
       background: var(--sidebar-bg);
       border-right: 1px solid var(--hairline);
-      padding: var(--space-md);
+      padding: 14px 12px;
       display: flex;
       flex-direction: column;
-      gap: var(--space-lg);
+      gap: 18px;
       overflow-y: auto;
       overscroll-behavior: contain;
       flex-shrink: 0;
@@ -333,7 +364,7 @@
     .sidebar-nav {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }
 
     .nav-tab-chip {
@@ -341,9 +372,10 @@
       font-family: var(--font-text);
       font-size: 13px;
       font-weight: 500;
-      color: var(--ink);
+      color: var(--body-muted);
       background: transparent;
       border: 1px solid transparent;
+      border-left: 3px solid transparent;
       border-radius: var(--rounded-sm);
       padding: 8px 10px;
       cursor: pointer;
@@ -351,19 +383,26 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       text-align: left;
     }
 
     .nav-tab-chip:hover {
-      background: var(--surface-pearl);
-      border-color: var(--hairline);
+      background: rgba(0, 0, 0, 0.04);
+      color: var(--ink);
+    }
+
+    html.dark-theme .nav-tab-chip:hover {
+      background: rgba(255, 255, 255, 0.04);
     }
 
     .nav-tab-chip.active {
-      background: var(--primary);
-      color: var(--on-primary);
-      border-color: var(--primary);
+      background: var(--canvas);
+      color: var(--ink);
+      font-weight: 600;
+      border-color: var(--hairline);
+      border-left-color: var(--primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
     }
 
     .nav-tab-left {
@@ -379,16 +418,22 @@
       font-size: 11px;
       font-weight: 600;
       padding: 1px 7px;
-      border-radius: var(--rounded-pill);
-      background: var(--surface-pearl);
+      border-radius: var(--rounded-xs);
+      background: rgba(0, 0, 0, 0.05);
       color: var(--body-muted);
-      border: 1px solid var(--hairline);
+    }
+
+    html.dark-theme .nav-count-badge {
+      background: rgba(255, 255, 255, 0.07);
     }
 
     .nav-tab-chip.active .nav-count-badge {
-      background: rgba(255, 255, 255, 0.22);
-      color: #ffffff;
-      border-color: transparent;
+      background: rgba(37, 99, 235, 0.11);
+      color: var(--primary);
+    }
+
+    html.dark-theme .nav-tab-chip.active .nav-count-badge {
+      background: rgba(96, 165, 250, 0.16);
     }
 
     .select-utility {
@@ -415,24 +460,29 @@
     .type-chips-wrap {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
     }
 
     .type-filter-chip {
       font-family: var(--font-text);
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 500;
-      padding: 4px 9px;
-      border-radius: var(--rounded-pill);
+      padding: 4px 10px;
+      border-radius: 6px;
       border: 1px solid var(--hairline);
       background: var(--canvas);
-      color: var(--ink);
+      color: var(--body-muted);
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .type-filter-chip:hover {
       border-color: var(--primary);
+      color: var(--ink);
     }
 
     .type-filter-chip.active {
@@ -441,20 +491,28 @@
       border-color: var(--ink);
     }
 
+    .type-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: var(--rounded-full);
+      flex-shrink: 0;
+    }
+
     /* ─── Main Workspace ────────────────────────────────────────────────── */
     .main-canvas {
       flex: 1;
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      padding: var(--space-lg);
-      gap: var(--space-md);
+      padding: 20px 28px;
+      gap: 12px;
       min-width: 0;
     }
 
     .canvas-toolbar {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: var(--space-sm);
       flex-shrink: 0;
       flex-wrap: wrap;
@@ -462,41 +520,42 @@
 
     .canvas-title {
       font-family: var(--font-display);
-      font-size: 22px;
-      font-weight: 600;
-      letter-spacing: -0.2px;
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.03em;
       color: var(--ink);
       text-wrap: balance;
-      margin: 0 4px 0 0;
+      margin: 0;
     }
 
     .search-pill-wrap {
-      flex: 1;
-      min-width: 200px;
+      width: 100%;
       position: relative;
       display: flex;
       align-items: center;
+      flex-shrink: 0;
     }
 
     .search-pill-wrap .search-icon {
       position: absolute;
       left: 14px;
       color: var(--body-muted);
-      font-size: 13px;
+      font-size: 14px;
       pointer-events: none;
       display: inline-flex;
     }
 
     .search-input-field {
       width: 100%;
-      height: 38px;
+      height: 42px;
       background: var(--canvas);
       color: var(--ink);
       font-family: var(--font-text);
-      font-size: 13px;
+      font-size: 14px;
       border: 1px solid var(--hairline);
-      border-radius: var(--rounded-pill);
-      padding: 0 38px 0 36px;
+      border-radius: 8px;
+      padding: 0 40px 0 38px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
     }
 
     .search-input-field:focus {
@@ -1043,6 +1102,155 @@
       max-width: 520px;
     }
 
+    /* ─── Archival Ledger Sheet & 2-Column Index Rows ───────────────────── */
+    .ledger-sheet {
+      background: var(--canvas);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .ledger-sheet .card-tile {
+      border: none;
+      border-radius: 0;
+      border-bottom: 1px solid var(--divider-soft);
+      border-left: 3px solid var(--type-rail, transparent);
+      padding: 16px 20px;
+      transition: background-color 0.12s ease;
+    }
+
+    .ledger-sheet .card-tile:last-child {
+      border-bottom: none;
+    }
+
+    .ledger-sheet .card-tile:hover {
+      background: var(--surface-pearl);
+    }
+
+    .card-tile[data-mem-type="arch"] { --type-rail: #2563eb; }
+    .card-tile[data-mem-type="decision"] { --type-rail: #7c3aed; }
+    .card-tile[data-mem-type="bug"] { --type-rail: #dc2626; }
+    .card-tile[data-mem-type="convention"] { --type-rail: #0d9488; }
+    .card-tile[data-mem-type="env"] { --type-rail: #d97706; }
+    .card-tile[data-mem-type="session_summary"] { --type-rail: #475569; }
+    .card-tile[data-mem-type="observation"] { --type-rail: #64748b; }
+
+    .ledger-row-grid {
+      display: grid;
+      grid-template-columns: 164px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .ledger-rail-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--body-muted);
+      padding-top: 2px;
+    }
+
+    .ledger-main-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .ledger-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 24px;
+    }
+
+    .retention-meter {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--body-muted);
+    }
+
+    .retention-track {
+      width: 52px;
+      height: 4px;
+      border-radius: var(--rounded-full);
+      background: var(--divider-soft);
+      overflow: hidden;
+    }
+
+    .retention-fill {
+      height: 100%;
+      border-radius: var(--rounded-full);
+      background: var(--type-rail, var(--success));
+    }
+
+    .ledger-sheet .card-actions-wrap {
+      opacity: 0.45;
+      transition: opacity 0.12s ease;
+    }
+
+    .ledger-sheet .card-tile:hover .card-actions-wrap,
+    .ledger-sheet .card-tile:focus-within .card-actions-wrap {
+      opacity: 1;
+    }
+
+    /* ─── Token Savings Unified Instrument Strip ────────────────────────── */
+    .metric-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--canvas);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .metric-cell {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-right: 1px solid var(--divider-soft);
+    }
+
+    .metric-cell:last-child {
+      border-right: none;
+    }
+
+    .metric-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--body-muted);
+    }
+
+    .metric-value {
+      font-size: 28px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+
+    .metric-sub {
+      font-size: 12px;
+      color: var(--body-muted);
+    }
+
+    .graph-canvas-dotgrid {
+      width: 100%;
+      height: 100%;
+      flex: 1;
+      background-color: var(--canvas);
+      background-image: radial-gradient(var(--hairline) 1px, transparent 1px);
+      background-size: 20px 20px;
+      border-radius: var(--rounded-sm);
+    }
+
     /* ─── Responsive Breakpoint (IDE Split Panes / Mobile) ─────────────── */
     @media (max-width: 900px) {
       .btn-sidebar-toggle {
@@ -1051,7 +1259,7 @@
 
       .sidebar {
         position: fixed;
-        top: 52px;
+        top: 44px;
         bottom: 0;
         left: 0;
         transform: translateX(-100%);
@@ -1068,11 +1276,24 @@
       }
 
       .btn-pill-utility {
-        padding: 6px 8px;
+        padding: 5px 8px;
       }
 
       .btn-pill-utility .btn-label {
         display: none;
+      }
+    }
+
+    @media (max-width: 860px) {
+      .ledger-row-grid {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+      .ledger-rail-col {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
       }
     }
 
@@ -1095,6 +1316,16 @@
       }
       .btn-pill-utility {
         padding: 5px 7px;
+      }
+      .metric-strip {
+        grid-template-columns: 1fr;
+      }
+      .metric-cell {
+        border-right: none;
+        border-bottom: 1px solid var(--divider-soft);
+      }
+      .metric-cell:last-child {
+        border-bottom: none;
       }
     }
 
@@ -1136,8 +1367,15 @@
   <div class="layout-container">
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
-    <!-- Left Sidebar: Navigation + Filters -->
+    <!-- Left Sidebar: Project Scope + Navigation -->
     <aside class="sidebar" id="sidebar">
+      <div>
+        <label class="sidebar-section-title" for="projectFilter" style="display:block;">Project scope</label>
+        <select class="select-utility" id="projectFilter">
+          <option value="">All Projects</option>
+        </select>
+      </div>
+
       <div>
         <div class="sidebar-section-title">Workspace</div>
         <nav class="sidebar-nav" id="sidebarNav">
@@ -1169,39 +1407,32 @@
           </button>
         </nav>
       </div>
-
-      <div>
-        <label class="sidebar-section-title" for="projectFilter" style="display:block;">Filter Project</label>
-        <select class="select-utility" id="projectFilter">
-          <option value="">All Projects</option>
-        </select>
-      </div>
-
-      <div id="typeFilterSection">
-        <div class="sidebar-section-title">Memory Type</div>
-        <div class="type-chips-wrap" id="typeFilterChips">
-          <button class="type-filter-chip active" data-type="">All</button>
-          <button class="type-filter-chip" data-type="observation">observation</button>
-          <button class="type-filter-chip" data-type="decision">decision</button>
-          <button class="type-filter-chip" data-type="bug">bug</button>
-          <button class="type-filter-chip" data-type="arch">arch</button>
-          <button class="type-filter-chip" data-type="convention">convention</button>
-          <button class="type-filter-chip" data-type="env">env</button>
-          <button class="type-filter-chip" data-type="session_summary">summary</button>
-        </div>
-      </div>
     </aside>
 
     <!-- Main Content Workspace -->
     <main class="main-canvas">
       <div class="canvas-toolbar">
         <h1 class="canvas-title" id="canvasTitle">Memories</h1>
-        <div class="search-pill-wrap" id="searchBarWrap">
-          <span class="search-icon" id="searchIcon"></span>
-          <input type="text" class="search-input-field" id="searchInput" aria-label="Search" autocomplete="off" placeholder="Search memories via hybrid FTS5 + vector…" />
-          <span class="search-kbd">/</span>
-        </div>
         <button class="btn-pill primary" id="btnNew"></button>
+      </div>
+
+      <div class="search-pill-wrap" id="searchBarWrap">
+        <span class="search-icon" id="searchIcon"></span>
+        <input type="text" class="search-input-field" id="searchInput" aria-label="Search" autocomplete="off" placeholder="Search memories via hybrid FTS5 + vector…" />
+        <span class="search-kbd">/</span>
+      </div>
+
+      <div id="typeFilterSection">
+        <div class="type-chips-wrap" id="typeFilterChips">
+          <button class="type-filter-chip active" data-type="">All</button>
+          <button class="type-filter-chip" data-type="observation"><span class="type-dot" style="background:#64748b"></span>observation</button>
+          <button class="type-filter-chip" data-type="decision"><span class="type-dot" style="background:#7c3aed"></span>decision</button>
+          <button class="type-filter-chip" data-type="bug"><span class="type-dot" style="background:#dc2626"></span>bug</button>
+          <button class="type-filter-chip" data-type="arch"><span class="type-dot" style="background:#2563eb"></span>arch</button>
+          <button class="type-filter-chip" data-type="convention"><span class="type-dot" style="background:#0d9488"></span>convention</button>
+          <button class="type-filter-chip" data-type="env"><span class="type-dot" style="background:#d97706"></span>env</button>
+          <button class="type-filter-chip" data-type="session_summary"><span class="type-dot" style="background:#475569"></span>summary</button>
+        </div>
       </div>
 
       <div class="list-container" id="cardBody">
@@ -1312,7 +1543,7 @@
     document.documentElement.classList.toggle('dark-theme', isDark);
     document.body.classList.toggle('dark-theme', isDark);
     const meta = q('themeColorMeta');
-    if (meta) meta.setAttribute('content', isDark ? '#111113' : '#f5f5f7');
+    if (meta) meta.setAttribute('content', isDark ? '#080a0d' : '#13161b');
     const toggleBtn = q('btnThemeToggle');
     if (toggleBtn) {
       toggleBtn.innerHTML = isDark
@@ -1763,21 +1994,21 @@
 
     return `
       <div style="display:flex;flex-direction:column;gap:var(--space-md);width:100%;">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--space-md);">
-          <div class="card-tile" style="text-align:center;align-items:center;gap:6px;">
-            <div style="font-size:12px;text-transform:uppercase;color:var(--body-muted);font-weight:600;">Total Saved</div>
-            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--primary-focus);">${totalSaved.toLocaleString()}</div>
-            <div style="font-size:12px;color:var(--body-muted);">tokens</div>
+        <div class="metric-strip">
+          <div class="metric-cell">
+            <div class="metric-label">Total saved</div>
+            <div class="metric-value" style="color:var(--primary);">${totalSaved.toLocaleString()}</div>
+            <div class="metric-sub">tokens compressed</div>
           </div>
-          <div class="card-tile" style="text-align:center;align-items:center;gap:6px;">
-            <div style="font-size:12px;text-transform:uppercase;color:var(--body-muted);font-weight:600;">Savings %</div>
-            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--success);">${(isNaN(avgPct) ? 0 : avgPct).toFixed(1)}%</div>
-            <div style="font-size:12px;color:var(--body-muted);">avg efficiency</div>
+          <div class="metric-cell">
+            <div class="metric-label">Average efficiency</div>
+            <div class="metric-value" style="color:var(--success);">${(isNaN(avgPct) ? 0 : avgPct).toFixed(1)}%</div>
+            <div class="metric-sub">reduction ratio</div>
           </div>
-          <div class="card-tile" style="text-align:center;align-items:center;gap:6px;">
-            <div style="font-size:12px;text-transform:uppercase;color:var(--body-muted);font-weight:600;">Commands</div>
-            <div style="font-size:28px;font-weight:700;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink);">${totalCommands.toLocaleString()}</div>
-            <div style="font-size:12px;color:var(--body-muted);">processed</div>
+          <div class="metric-cell">
+            <div class="metric-label">Commands processed</div>
+            <div class="metric-value" style="color:var(--ink);">${totalCommands.toLocaleString()}</div>
+            <div class="metric-sub">logged calls</div>
           </div>
         </div>
 
@@ -1868,8 +2099,8 @@
         <div style="font-size:13px;color:var(--body-muted);">
           Node size and line thickness reflect co-occurrence weight. Drag nodes to rearrange, or click a node to filter memories.
         </div>
-        <div class="card-tile" style="flex:1;min-height:440px;padding:12px;display:flex;flex-direction:column;">
-          <canvas id="graphCanvas" style="width:100%;height:100%;flex:1;background:var(--canvas-parchment);border-radius:var(--rounded-md);"></canvas>
+        <div class="card-tile" style="flex:1;min-height:440px;padding:10px;display:flex;flex-direction:column;">
+          <canvas id="graphCanvas" class="graph-canvas-dotgrid"></canvas>
         </div>
       </div>`;
   }
@@ -1939,6 +2170,7 @@
     })).filter(l => l.source && l.target);
 
     let dragNode = null;
+    let hoveredNode = null;
     let mouseX = 0, mouseY = 0;
     let clickStartX = 0, clickStartY = 0;
     let clickedNode = null;
@@ -1975,8 +2207,12 @@
         dragNode.vx = 0;
         dragNode.vy = 0;
       } else {
-        const hovering = nodes.some(n => hitNode(n, pos));
-        canvas.style.cursor = hovering ? 'pointer' : 'default';
+        const nextHover = nodes.find(n => hitNode(n, pos)) || null;
+        canvas.style.cursor = nextHover ? 'pointer' : 'default';
+        if (nextHover !== hoveredNode) {
+          hoveredNode = nextHover;
+          if (!simulationActive) drawFrame();
+        }
       }
     };
 
@@ -2025,8 +2261,8 @@
         ctx.fill();
 
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = nodeStroke;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = (n === dragNode || n === hoveredNode) ? (isDark ? '#60a5fa' : '#2563eb') : nodeStroke;
+        ctx.lineWidth = (n === dragNode || n === hoveredNode) ? 2 : 1.5;
         ctx.stroke();
 
         ctx.fillStyle = n === dragNode ? '#ffffff' : labelFill;
@@ -2139,32 +2375,48 @@
       const clampable = needsExpandToggle(m.content);
       const isExpanded = expandedIds.has(`mem:${m.id}`);
 
+      const pct = Math.max(0, Math.min(100, Math.round((m.confidence ?? 1.0) * 100)));
+      const memType = m.type || 'observation';
+
       return `
-        <div class="card-tile" id="mem-${esc(m.id)}">
-          <div class="tile-meta-row">
-            <span class="tag-chip project">${esc(m.project || 'default')}</span>
-            <span class="tag-chip type">${esc(m.type || 'observation')}</span>
-            <span class="tag-chip strength" title="Retention strength">${((m.confidence ?? 1.0) * 100).toFixed(0)}%</span>
-            <span>${fmtDate(m.timestamp)}</span>
-            <span class="time-ago" data-timestamp="${esc(m.timestamp)}" style="opacity:0.75">${fmtAgo(m.timestamp)}</span>
-            <span class="tag-chip uuid" title="Session: ${esc(m.session_id)}">session: ${esc((m.session_id || '').slice(0, 8))}...</span>
-            ${scoreRow}
-          </div>
-          <div class="tile-content${clampable && !isExpanded ? ' clamped' : ''}">${esc(m.content)}</div>
-          ${clampable ? `<button class="btn-expand-toggle" data-action="toggle-expand" data-key="mem:${esc(m.id)}">${isExpanded ? 'Show less' : 'Show more'}</button>` : ''}
-          <div class="tile-footer-row">
-            ${(m.concepts || '').split(',').filter(Boolean).map(c => `<span class="pill-label" style="cursor:pointer" title="Filter by ${esc(c.trim())}" data-action="filter-concept" data-concept="${esc(c.trim())}">${esc(c.trim())}</span>`).join('')}
-            ${(m.files || '').split(',').filter(Boolean).map(f => `<span class="pill-label file">${iconSvg('file')} ${esc(f.trim())}</span>`).join('')}
-            <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Copy memory text" aria-label="Copy memory text" data-action="copy-text" data-id="${esc(m.id)}" data-kind="mem">${iconSvg('copy')}</button>
-              <button class="btn-circle-utility" title="Edit memory" aria-label="Edit memory" data-action="edit-memory" data-id="${esc(m.id)}">${iconSvg('edit')}</button>
-              <button class="btn-circle-utility danger" title="Delete memory" aria-label="Delete memory" data-action="delete-memory" data-id="${esc(m.id)}">${iconSvg('trash')}</button>
+        <div class="card-tile" id="mem-${esc(m.id)}" data-mem-type="${esc(memType)}">
+          <div class="ledger-row-grid">
+            <div class="ledger-rail-col">
+              <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                <span class="tag-chip project">${esc(m.project || 'default')}</span>
+                <span class="tag-chip type">${esc(memType)}</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                <span>${fmtDate(m.timestamp)}</span>
+                <span class="time-ago" data-timestamp="${esc(m.timestamp)}" style="opacity:0.75">${fmtAgo(m.timestamp)}</span>
+              </div>
+              <div class="retention-meter" title="Retention strength">
+                <div class="retention-track"><div class="retention-fill" style="width:${pct}%"></div></div>
+                <span>${pct}%</span>
+              </div>
+              <span class="tag-chip uuid" style="align-self:flex-start;" title="Session: ${esc(m.session_id)}">session: ${esc((m.session_id || '').slice(0, 8))}…</span>
+            </div>
+            <div class="ledger-main-col">
+              <div class="ledger-top-bar">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${scoreRow}</div>
+                <div class="card-actions-wrap">
+                  <button class="btn-circle-utility" title="Copy memory text" aria-label="Copy memory text" data-action="copy-text" data-id="${esc(m.id)}" data-kind="mem">${iconSvg('copy')}</button>
+                  <button class="btn-circle-utility" title="Edit memory" aria-label="Edit memory" data-action="edit-memory" data-id="${esc(m.id)}">${iconSvg('edit')}</button>
+                  <button class="btn-circle-utility danger" title="Delete memory" aria-label="Delete memory" data-action="delete-memory" data-id="${esc(m.id)}">${iconSvg('trash')}</button>
+                </div>
+              </div>
+              <div class="tile-content${clampable && !isExpanded ? ' clamped' : ''}">${esc(m.content)}</div>
+              ${clampable ? `<button class="btn-expand-toggle" data-action="toggle-expand" data-key="mem:${esc(m.id)}">${isExpanded ? 'Show less' : 'Show more'}</button>` : ''}
+              ${(m.concepts || m.files) ? `<div class="tile-footer-row">
+                ${(m.concepts || '').split(',').filter(Boolean).map(c => `<span class="pill-label" style="cursor:pointer" title="Filter by ${esc(c.trim())}" data-action="filter-concept" data-concept="${esc(c.trim())}">${esc(c.trim())}</span>`).join('')}
+                ${(m.files || '').split(',').filter(Boolean).map(f => `<span class="pill-label file">${iconSvg('file')} ${esc(f.trim())}</span>`).join('')}
+              </div>` : ''}
             </div>
           </div>
         </div>`;
     }).join('');
     const moreBtn = hasMore ? `<div class="load-more-wrap"><button class="btn-pill ghost" data-action="load-more-memories">Load more memories</button></div>` : '';
-    return cards + moreBtn;
+    return `<div class="ledger-sheet">${cards}</div>` + moreBtn;
   }
 
   function openEditMemory(id) {
@@ -2238,23 +2490,33 @@
     const cards = items.map(o => {
       const clampable = needsExpandToggle(o.content);
       const isExpanded = expandedIds.has(`obs:${o.id}`);
+      const obsType = o.type || 'observation';
       return `
-        <div class="card-tile" id="obs-${esc(o.id)}">
-          <div class="tile-meta-row">
-            <span class="tag-chip type">${esc(o.type || 'observation')}</span>
-            <span>${fmtDate(o.timestamp)}</span>
-            <span class="time-ago" data-timestamp="${esc(o.timestamp)}" style="opacity:0.75">${fmtAgo(o.timestamp)}</span>
-            <span class="tag-chip uuid" title="Session: ${esc(o.session_id)}">session: ${esc((o.session_id || '').slice(0, 8))}...</span>
-            <div class="card-actions-wrap">
-              <button class="btn-circle-utility" title="Copy observation text" aria-label="Copy observation text" data-action="copy-text" data-id="${esc(o.id)}" data-kind="obs">${iconSvg('copy')}</button>
+        <div class="card-tile" id="obs-${esc(o.id)}" data-mem-type="${esc(obsType)}">
+          <div class="ledger-row-grid">
+            <div class="ledger-rail-col">
+              <div><span class="tag-chip type">${esc(obsType)}</span></div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                <span>${fmtDate(o.timestamp)}</span>
+                <span class="time-ago" data-timestamp="${esc(o.timestamp)}" style="opacity:0.75">${fmtAgo(o.timestamp)}</span>
+              </div>
+              <span class="tag-chip uuid" style="align-self:flex-start;" title="Session: ${esc(o.session_id)}">session: ${esc((o.session_id || '').slice(0, 8))}…</span>
+            </div>
+            <div class="ledger-main-col">
+              <div class="ledger-top-bar">
+                <span></span>
+                <div class="card-actions-wrap">
+                  <button class="btn-circle-utility" title="Copy observation text" aria-label="Copy observation text" data-action="copy-text" data-id="${esc(o.id)}" data-kind="obs">${iconSvg('copy')}</button>
+                </div>
+              </div>
+              <div class="tile-content${clampable && !isExpanded ? ' clamped' : ''}">${esc(o.content)}</div>
+              ${clampable ? `<button class="btn-expand-toggle" data-action="toggle-expand" data-key="obs:${esc(o.id)}">${isExpanded ? 'Show less' : 'Show more'}</button>` : ''}
             </div>
           </div>
-          <div class="tile-content${clampable && !isExpanded ? ' clamped' : ''}">${esc(o.content)}</div>
-          ${clampable ? `<button class="btn-expand-toggle" data-action="toggle-expand" data-key="obs:${esc(o.id)}">${isExpanded ? 'Show less' : 'Show more'}</button>` : ''}
         </div>`;
     }).join('');
     const moreBtn = hasMore ? `<div class="load-more-wrap"><button class="btn-pill ghost" data-action="load-more-observations">Load more observations</button></div>` : '';
-    return cards + moreBtn;
+    return `<div class="ledger-sheet">${cards}</div>` + moreBtn;
   }
 
   function renderSessions(items) {
